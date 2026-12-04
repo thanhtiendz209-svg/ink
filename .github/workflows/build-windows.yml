@@ -22,7 +22,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: desktop-electron
-        run: npm ci
+        run: npm install
 
       - name: Build Windows installer + portable
         working-directory: desktop-electron
