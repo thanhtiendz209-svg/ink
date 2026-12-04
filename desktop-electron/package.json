@@ -2,10 +2,12 @@
   "name": "ink-study-desktop",
   "version": "0.21.0",
   "description": "Ink Study — Ứng dụng ghi chú viết tay, vẽ hình học không gian và PDF tách dòng cho Windows",
+  "author": "thanhtiendz209-svg",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win",
+    "dist:dir": "electron-builder --win --dir"
   },
   "devDependencies": {
     "electron": "^33.0.0",
@@ -14,6 +16,7 @@
   "build": {
     "appId": "com.inkstudy.desktop",
     "productName": "Ink Study",
+    "copyright": "Copyright © 2026 Ink Study",
     "directories": {
       "output": "dist"
     },
@@ -31,12 +34,31 @@
       }
     ],
     "win": {
-      "target": ["nsis", "portable"],
-      "icon": "../vietink/icons/favicon.ico"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "../vietink/icons/favicon.ico",
+      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Ink Study",
+      "installerIcon": "../vietink/icons/favicon.ico",
+      "uninstallerIcon": "../vietink/icons/favicon.ico"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}"
+    },
+    "publish": null
   }
 }
