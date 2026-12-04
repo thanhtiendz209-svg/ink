@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6f9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Ink Study">
+  <meta name="description" content="Ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập trên Web, Windows và điện thoại.">
+  <title>Ink Study</title>
+  <link rel="manifest" href="./manifest.webmanifest?v=0.24.0">
+  <link rel="icon" href="./icons/favicon.ico?v=0.24.0">
+  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.24.0">
+  <link rel="stylesheet" href="./editor.css?v=0.24.0">
+  <script defer src="./install.js?v=0.24.0"></script>
+  <script type="module" src="./app.js?v=0.24.0"></script>
+</head>
+<body class="scrble">
+  <nav class="ribbon" aria-label="Công cụ viết và vẽ">
+    <div class="toolbar" id="toolbar">
+      <div class="tool-group nav-history">
+        <button class="tool icon-only" id="library-toggle" data-icon="notebook" title="Sổ tay & Ghi chú" aria-label="Sổ tay" aria-expanded="false" aria-controls="library-panel"></button>
+        <button class="tool icon-only" id="undo" data-icon="undo" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác"></button>
+        <button class="tool icon-only" id="redo" data-icon="redo" title="Làm lại (Ctrl+Y)" aria-label="Làm lại"></button>
+      </div>
+
+      <div class="tool-group writing">
+        <div class="split-tool brush-tool">
+          <button class="tool major-tool" id="pen" data-mode="pen" data-icon="pen" title="Bút viết (B)" aria-label="Bút viết">
+            <span class="tool-label" id="pen-label">Bút bi</span>
+            <span class="mobile-label" aria-hidden="true">Bút</span>
+          </button>
+          <button class="tool settings-toggle" id="brush-options" data-icon="chevron" title="Chỉnh bút & màu" aria-label="Chỉnh bút" aria-expanded="false" aria-controls="brush-panel"></button>
+        </div>
+        <div class="quick-colors" id="quick-colors" aria-label="Màu mực nhanh"></div>
+      </div>
+
+      <div class="tool-group editing">
+        <div class="split-tool eraser-tool">
+          <button class="tool major-tool" id="eraser" data-mode="eraser" data-icon="eraser" title="Gôm (E)" aria-label="Gôm"><span>Gôm</span></button>
+          <button class="tool settings-toggle" id="eraser-options" data-icon="chevron" title="Chỉnh cỡ gôm" aria-label="Chỉnh gôm" aria-expanded="false" aria-controls="eraser-panel"></button>
+        </div>
+        <button class="tool major-tool" id="select" data-mode="select" data-icon="select" title="Chọn vùng (V) · Shift + kéo" aria-label="Chọn vùng">
+          <span class="tool-label">Chọn vùng</span><span class="mobile-label" aria-hidden="true">Chọn</span>
+        </button>
+      </div>
+
+      <div class="tool-group drawing">
+        <button class="tool major-tool" id="text-tool" data-mode="text" data-icon="text" title="Hộp văn bản (T) · Bấm hoặc kéo trên giấy" aria-label="Hộp văn bản">
+          <span class="tool-label">Chữ</span>
+        </button>
+        <button class="tool major-tool" id="shape-options" data-icon="shapes" title="Hình học phẳng & không gian" aria-label="Chọn kiểu hình" aria-expanded="false" aria-controls="shape-panel">
+          <span>Hình</span>
+        </button>
+        <button class="tool major-tool" id="more-options" data-icon="more" title="Di chuyển giấy / Laser" aria-label="Công cụ khác" aria-expanded="false" aria-controls="more-panel">
+          <span>Thêm</span>
+        </button>
+        <button class="tool major-tool" id="gap-tool" type="button" data-mode="bg-stretch" data-icon="gap" title="Chèn & xóa khoảng trống PDF" aria-label="Chèn dòng" hidden>
+          <span class="tool-label">Chèn dòng</span>
+          <span class="mobile-label" aria-hidden="true">Tách</span>
+        </button>
+      </div>
+
+      <div class="tool-group page-chrome">
+        <button class="tool major-tool" id="paper-options" data-icon="paper" title="Kiểu giấy, màu nền & đường kẻ" aria-label="Giấy và màu nền" aria-expanded="false" aria-controls="paper-panel">
+          <span class="tool-label">Giấy</span>
+        </button>
+        <button class="tool icon-only" id="doc-menu" type="button" data-icon="menu" title="Tài liệu, Xuất & Cài App" aria-label="Menu tài liệu" aria-expanded="false" aria-controls="doc-sheet"></button>
+        <button class="tool icon-only" id="toolbar-collapse" type="button" data-icon="chevron" title="Thu gọn thanh công cụ (chế độ viết tập trung)" aria-label="Thu gọn thanh công cụ" aria-pressed="false"></button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="stage" aria-label="Trang viết">
+    <canvas id="paper-canvas" aria-label="Giấy ghi chú"></canvas>
+    <div id="eraser-cursor" class="eraser-cursor" aria-hidden="true" hidden></div>
+
+    <div class="gap-bar" id="gap-bar" hidden role="region" aria-label="Quản lý khoảng chèn PDF">
+      <div class="gap-bar-head">
+        <span class="gap-bar-title">Chèn dòng PDF: chạm kéo trên trang để thêm · bấm ✕ để xóa từng khoảng</span>
+        <div class="gap-bar-actions">
+          <button type="button" class="gap-bar-btn danger" id="gap-clear-all" hidden>Xóa hết</button>
+          <button type="button" class="gap-bar-btn done" id="gap-done">Xong</button>
+        </div>
+      </div>
+      <div class="gap-chips" id="gap-chips"></div>
+    </div>
+
+    <div class="bg-strip" id="bg-strip" hidden aria-hidden="true"></div>
+    <button id="bg-stretch" type="button" hidden aria-hidden="true"></button>
+    <button id="bg-move" type="button" hidden aria-hidden="true"></button>
+    <button id="bg-reset" type="button" hidden aria-hidden="true"></button>
+    <button id="bg-clear" type="button" hidden aria-hidden="true"></button>
+
+    <div class="selection-strip" id="selection-strip" hidden>
+      <span id="selection-count"></span>
+      <button class="tool icon-only" id="duplicate-selection" data-icon="duplicate" title="Nhân bản (Ctrl+D)" aria-label="Nhân bản"></button>
+      <button class="tool icon-only" id="delete-selection" data-icon="trash" title="Xóa vùng đã chọn (Delete)" aria-label="Xóa vùng đã chọn"></button>
+    </div>
+
+    <input type="file" id="image-input" accept="image/*" hidden>
+    <input type="file" id="pdf-input" accept="application/pdf,.pdf" hidden>
+    <input type="file" id="is-input" accept=".is,application/x-ink-study,application/json" hidden>
+    <input type="file" id="backup-input" accept="application/json,.json" hidden>
+    <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+    <div class="text-editor-overlay" id="text-editor-overlay" hidden>
+      <div class="text-editor-bar" id="text-editor-bar">
+        <button type="button" class="text-bar-btn" id="text-size-down" title="Giảm cỡ chữ">A-</button>
+        <span class="text-size-label" id="text-size-label">20</span>
+        <button type="button" class="text-bar-btn" id="text-size-up" title="Tăng cỡ chữ">A+</button>
+        <button type="button" class="text-bar-btn" id="text-bold-btn" aria-pressed="false" title="In đậm"><strong>B</strong></button>
+        <button type="button" class="text-bar-btn" id="text-italic-btn" aria-pressed="false" title="In nghiêng"><em>I</em></button>
+        <input type="color" class="text-color-input" id="text-color-input" value="#1e3a8a" title="Màu chữ" aria-label="Màu chữ">
+        <button type="button" class="text-bar-btn done" id="text-done-btn" title="Xong (Ctrl+Enter)">✓</button>
+      </div>
+      <textarea id="text-editor-input" class="text-editor-input" placeholder="Nhập văn bản..." rows="2"></textarea>
+    </div>
+  </main>
+
+  <footer class="statusbar" aria-label="Điều hướng trang và thu phóng">
+    <div class="view-actions dock">
+      <div class="dock-pill dock-left">
+        <button class="dock-note-badge" id="dock-note-btn" type="button" title="Đổi tên / Tùy chọn ghi chú">
+          <span class="save-dot" id="save-status" role="status" title="Đã lưu trên thiết bị" data-state="saved"></span>
+          <span class="dock-note-title" id="dock-note-title">Ghi chú mới</span>
+        </button>
+        <div class="tool-group page-nav">
+          <button class="tool icon-only" id="page-prev" data-icon="prev" title="Trang trước" aria-label="Trang trước"></button>
+          <span class="page-label" id="page-label">1 / 1</span>
+          <button class="tool icon-only" id="page-next" data-icon="next" title="Trang sau" aria-label="Trang sau"></button>
+        </div>
+        <button class="tool icon-only" id="page-add" data-icon="page" title="Thêm trang mới" aria-label="Thêm trang"></button>
+        <button class="tool dock-is-btn" id="dock-save-is" type="button" data-icon="save" title="Lưu tạm tệp .is về máy (Ctrl+S)" aria-label="Lưu .is"><span>Lưu .is</span></button>
+      </div>
+
+      <div class="dock-pill dock-right">
+        <button class="tool icon-only" id="gap-dock" type="button" data-mode="bg-stretch" data-icon="gap" title="Chèn & xóa khoảng trống PDF" aria-label="Chèn dòng" hidden></button>
+        <div class="tool-group zoom">
+          <button class="tool icon-only" id="zoom-out" data-icon="minus" title="Thu nhỏ trang" aria-label="Thu nhỏ trang"></button>
+          <button class="tool zoom-fit" id="zoom-fit" title="Vừa chiều ngang" aria-label="Vừa trang">100%</button>
+          <button class="tool icon-only" id="zoom-in" data-icon="plus" title="Phóng to trang" aria-label="Phóng to trang"></button>
+        </div>
+        <button class="tool dock-install-btn" id="dock-install" type="button" data-icon="download" title="Cài Ink Study thành App trên máy" hidden>Cài App</button>
+      </div>
+    </div>
+  </footer>
+
+  <button class="sheet-backdrop" id="sheet-backdrop" type="button" hidden aria-label="Đóng bảng"></button>
+
+  <section class="doc-sheet" id="doc-sheet" hidden aria-label="Tùy chọn ghi chú">
+    <header class="panel-heading">
+      <h2>Tài liệu & Xuất bản</h2>
+      <button class="tool icon-only" type="button" id="doc-close" data-icon="close" aria-label="Đóng tùy chọn"></button>
+    </header>
+    <label class="doc-row">
+      <span>Tên</span>
+      <input class="note-title" id="title" aria-label="Tên ghi chú" title="Đổi tên ghi chú" maxlength="100" value="Ghi chú mới">
+    </label>
+    <div class="doc-grid-actions">
+      <button class="tool doc-action" id="new" type="button" data-icon="new">Ghi chú mới</button>
+      <button class="tool doc-action" id="page-delete" type="button" data-icon="trash">Xóa trang</button>
+      <button class="tool doc-action" id="insert-image" type="button" data-icon="image">Thêm ảnh</button>
+      <button class="tool doc-action" id="import-pdf" type="button" data-icon="download">Chèn PDF</button>
+      <button class="tool doc-action" id="export-png" type="button" data-icon="image">Xuất PNG</button>
+      <button class="tool doc-action accent" id="export-pdf" type="button" data-icon="pdf">Xuất PDF (.pdf)</button>
+      <button class="tool doc-action" id="print-pdf" type="button" data-icon="print">In trang (Print)</button>
+      <button class="tool doc-action" id="fullscreen" type="button" data-icon="fullscreen">Toàn màn hình</button>
+      <button class="tool doc-action" id="open-paper-from-doc" type="button" data-icon="paper">Màu nền & Kẻ</button>
+    </div>
+
+    <div class="doc-section-label">Tệp tạm (.is) — Lưu & Mở lại để viết tiếp</div>
+    <div class="doc-grid-actions">
+      <button class="tool doc-action accent" id="save-is-btn" type="button" data-icon="save">Lưu tạm (.is)</button>
+      <button class="tool doc-action" id="open-is-btn" type="button" data-icon="folder">Mở tệp (.is)</button>
+    </div>
+
+    <label class="doc-row palm-row">
+      <input id="palm-reject" type="checkbox">
+      <span>Chỉ bút vẽ — ngón tay cuộn và zoom</span>
+    </label>
+
+    <div class="doc-pdf-group" id="doc-pdf-group" hidden>
+      <div class="doc-section-label">Chỉnh sửa PDF nền</div>
+      <div class="doc-grid-actions">
+        <button class="tool doc-action" id="bg-adjust" type="button" data-mode="bg" data-icon="move">Dời nền PDF</button>
+        <button class="tool doc-action" id="doc-gap-mode" type="button" data-icon="gap">Chèn / Xóa khoảng</button>
+        <button class="tool doc-action" id="doc-gap-reset" type="button" data-icon="gap">Xóa hết khoảng</button>
+        <button class="tool doc-action" id="doc-pdf-clear" type="button" data-icon="trash">Gỡ PDF</button>
+      </div>
+    </div>
+
+    <div class="doc-section-label">Xuất bản Web, Windows & Điện thoại</div>
+    <div class="doc-grid-actions">
+      <button class="tool doc-action accent" id="install" type="button" data-icon="download" hidden>Cài App (Windows / Mobile)</button>
+      <button class="tool doc-action" id="publish-guide-btn" type="button" data-icon="app">Hướng dẫn tải & xuất bản</button>
+      <button class="tool doc-action" id="backup-export" type="button" data-icon="download">Sao lưu dữ liệu (.json)</button>
+      <button class="tool doc-action" id="backup-import" type="button" data-icon="notebook">Khôi phục bản sao lưu</button>
+    </div>
+  </section>
+
+  <aside class="library-panel" id="library-panel" hidden aria-label="Sổ tay">
+    <header class="panel-heading">
+      <h2>Sổ tay</h2>
+      <button class="tool icon-only" type="button" id="library-close" data-icon="close" aria-label="Đóng sổ tay"></button>
+    </header>
+    <div class="library-actions">
+      <button class="tool panel-action" id="notebook-add" type="button">+ Sổ mới</button>
+      <button class="tool panel-action" id="note-add" type="button">+ Ghi chú</button>
+    </div>
+    <div class="library-tree" id="library-tree" role="tree"></div>
+  </aside>
+
+  <section class="panel" id="brush-panel" aria-label="Chỉnh bút" hidden>
+    <header class="panel-heading">
+      <h2>Chỉnh bút</h2>
+      <button class="tool icon-only" type="button" data-close-panel data-icon="close" aria-label="Đóng bảng chỉnh bút"></button>
+    </header>
+    <div class="nib-types" aria-label="Kiểu bút">
+      <button class="tool nib-type" data-nib="pen" data-icon="pen"><span>Bút bi</span></button>
+      <button class="tool nib-type" data-nib="fountain" data-icon="fountain"><span>Bút mực</span></button>
+      <button class="tool nib-type" data-nib="pencil" data-icon="pencil"><span>Bút chì</span></button>
+      <button class="tool nib-type" data-nib="marker" data-icon="marker"><span>Dạ quang</span></button>
+    </div>
+    <div class="panel-field">
+      <div class="field-label">Màu mực</div>
+      <div class="recent-colors" id="recent-colors" hidden>
+        <span class="recent-label">Gần đây</span>
+        <div class="swatches recent-swatches" id="recent-swatches"></div>
+      </div>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="panel-field">
+      <label class="field-label" for="stroke-width">Độ dày <output id="stroke-size" for="stroke-width"></output></label>
+      <div class="stroke-preview" aria-label="Xem trước nét bút">
+        <canvas id="preview-stroke" width="600" height="132" aria-hidden="true"></canvas>
+      </div>
+      <input id="stroke-width" type="range" min="1" max="20" step="0.5">
+    </div>
+    <label class="dash"><input id="dashed" type="checkbox"> Nét đứt</label>
+  </section>
+
+  <section class="panel" id="eraser-panel" aria-label="Chỉnh gôm" hidden>
+    <header class="panel-heading">
+      <h2>Chỉnh gôm</h2>
+      <button class="tool icon-only" type="button" data-close-panel data-icon="close" aria-label="Đóng bảng chỉnh gôm"></button>
+    </header>
+    <div class="eraser-preview" aria-label="Xem trước vùng tẩy">
+      <div class="eraser-preview-ink" aria-hidden="true"></div>
+      <div class="eraser-preview-disk" aria-hidden="true"></div>
+    </div>
+    <div class="panel-field">
+      <label class="field-label" for="eraser-width">Độ rộng gôm <output id="eraser-size" for="eraser-width"></output></label>
+      <input id="eraser-width" type="range" step="1">
+    </div>
+    <div class="eraser-presets" aria-label="Cỡ gôm nhanh">
+      <button class="tool" data-eraser-size="12" title="12 px"><span class="size-dot small" aria-hidden="true"></span>Nhỏ</button>
+      <button class="tool" data-eraser-size="24" title="24 px"><span class="size-dot medium" aria-hidden="true"></span>Vừa</button>
+      <button class="tool" data-eraser-size="48" title="48 px"><span class="size-dot large" aria-hidden="true"></span>Lớn</button>
+    </div>
+  </section>
+
+  <section class="panel shape-sheet" id="shape-panel" aria-label="Chọn kiểu hình" hidden>
+    <header class="panel-heading">
+      <h2>Hình học phẳng & Không gian</h2>
+      <button class="tool icon-only" type="button" data-close-panel data-icon="close" aria-label="Đóng bảng chọn hình"></button>
+    </header>
+    <div class="shape-grid" role="listbox" aria-label="Kiểu hình học">
+      <button class="shape-cell" data-shape="line" data-stroke="solid" title="Đường thẳng" aria-label="Đường thẳng"><svg viewBox="0 0 24 24"><path d="M4 18 20 6"/></svg></button>
+      <button class="shape-cell" data-shape="arrow" title="Mũi tên" aria-label="Mũi tên"><svg viewBox="0 0 24 24"><path d="M4 18 17 7m0 0h-5m5 0v5"/></svg></button>
+      <button class="shape-cell" data-shape="circle" title="Hình tròn" aria-label="Hình tròn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg></button>
+      <button class="shape-cell" data-shape="ellipse" title="Hình elip" aria-label="Hình elip"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="5"/></svg></button>
+      <button class="shape-cell" data-shape="square" title="Hình vuông" aria-label="Hình vuông"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+      <button class="shape-cell" data-shape="rect" title="Hình chữ nhật" aria-label="Hình chữ nhật"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="10" rx="1"/></svg></button>
+      <button class="shape-cell" data-shape="parallelogram" title="Hình bình hành" aria-label="Hình bình hành"><svg viewBox="0 0 24 24"><path d="M7 6h12l-2 12H5z"/></svg></button>
+      <button class="shape-cell" data-shape="diamond" title="Hình thoi" aria-label="Hình thoi"><svg viewBox="0 0 24 24"><path d="m12 3 8 9-8 9-8-9z"/></svg></button>
+      <button class="shape-cell" data-shape="triangle" title="Tam giác" aria-label="Tam giác"><svg viewBox="0 0 24 24"><path d="m12 5 8 14H4z"/></svg></button>
+      <button class="shape-cell" data-shape="right_triangle" title="Tam giác vuông" aria-label="Tam giác vuông"><svg viewBox="0 0 24 24"><path d="M5 5v14h14z"/></svg></button>
+      <button class="shape-cell" data-shape="cube" title="Hình hộp (cạnh khuất nét đứt)" aria-label="Hình hộp"><svg viewBox="0 0 24 24"><path d="M4 8h11v11H4z"/><path d="M4 8l5-4h11v11l-5 4M15 8l5-4"/><path stroke-dasharray="2 2" d="M9 4v11M9 15h11M4 19l5-4"/></svg></button>
+      <button class="shape-cell" data-shape="cylinder" title="Hình trụ (đáy sau nét đứt)" aria-label="Hình trụ"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6.5" rx="7" ry="2.8"/><path d="M5 6.5v11M19 6.5v11M5 17.5a7 2.8 0 0 0 14 0"/><path stroke-dasharray="2 2" d="M5 17.5a7 2.8 0 0 1 14 0"/></svg></button>
+      <button class="shape-cell" data-shape="cone" title="Hình nón (đáy sau nét đứt)" aria-label="Hình nón"><svg viewBox="0 0 24 24"><path d="M12 4 5 18M12 4l7 14M5 18a7 2.6 0 0 0 14 0"/><path stroke-dasharray="2 2" d="M5 18a7 2.6 0 0 1 14 0"/></svg></button>
+      <button class="shape-cell" data-shape="sphere" title="Hình cầu (xích đạo sau nét đứt)" aria-label="Hình cầu"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12a8 2.8 0 0 0 16 0"/><path stroke-dasharray="2 2" d="M4 12a8 2.8 0 0 1 16 0"/></svg></button>
+      <button class="shape-cell" data-shape="tetrahedron" title="Tứ diện (cạnh khuất nét đứt)" aria-label="Hình tứ diện"><svg viewBox="0 0 24 24"><path d="M12 4 4 17l6.5 3.2L20 17zM12 4l-1.5 16.2"/><path stroke-dasharray="2 2" d="M4 17h16"/></svg></button>
+      <button class="shape-cell" data-shape="pyramid" title="Hình chóp tứ giác (cạnh khuất nét đứt)" aria-label="Hình chóp"><svg viewBox="0 0 24 24"><path d="M12 3 4 20h10l6-4.5zM12 3l2 17"/><path stroke-dasharray="2 2" d="M4 20l4.5-4.5H20M12 3l-3.5 12.5"/></svg></button>
+      <button class="shape-cell" data-shape="prism" title="Lăng trụ tam giác (cạnh khuất nét đứt)" aria-label="Hình lăng trụ"><svg viewBox="0 0 24 24"><path d="M4 7l6.5 3L20 6 4 7zM4 7v11l6.5 3V10M10.5 21 20 17V6"/><path stroke-dasharray="2 2" d="M4 18l16-1"/></svg></button>
+    </div>
+    <div class="fill-row" aria-label="Tô màu hình">
+      <span class="fill-label">Tô màu</span>
+      <button type="button" class="fill-bucket" id="fill-bucket" aria-pressed="false" title="Tô màu hình (xô)" aria-label="Tô màu hình">
+        <svg class="bucket-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="bucket-body" d="M8 9h10l-1.2 9.2a1.5 1.5 0 0 1-1.5 1.3H10.7a1.5 1.5 0 0 1-1.5-1.3L8 9Z"/>
+          <path class="bucket-rim" d="M7.5 9h11"/>
+          <path class="bucket-handle" d="M10 9V7.2a2 2 0 0 1 2-2h0a2 2 0 0 1 1.4.6"/>
+          <path class="bucket-spill" d="M16.5 11.5c1.2.2 2.2 1 2.8 2.1.4.8.2 1.5-.5 1.3-.8-.2-1.4-1-1.7-1.8"/>
+        </svg>
+        <span class="fill-bucket-label">Không tô</span>
+      </button>
+      <span class="fill-bucket-hint">Bấm: bật/tắt tô · Đúp: chọn màu xô</span>
+      <input type="color" id="shape-fill-color" value="#c7d7ea" title="Chọn màu tô" aria-label="Chọn màu tô">
+    </div>
+    <p class="shape-hint">Hình không gian: <strong>cạnh thấy = nét liền</strong>, <strong>cạnh khuất = nét đứt rõ nét</strong>.</p>
+  </section>
+
+  <section class="panel paper-panel" id="paper-panel" aria-label="Giấy và màu nền" hidden>
+    <header class="panel-heading">
+      <h2>Kiểu giấy & Màu sắc</h2>
+      <button class="tool icon-only" type="button" data-close-panel data-icon="close" aria-label="Đóng bảng giấy"></button>
+    </header>
+    <div class="paper-types" id="paper-types" role="radiogroup" aria-label="Kiểu giấy">
+      <button type="button" class="tool paper-type-btn" data-paper-kind="lines">Kẻ ngang</button>
+      <button type="button" class="tool paper-type-btn" data-paper-kind="grid">Ô ly</button>
+      <button type="button" class="tool paper-type-btn" data-paper-kind="dots">Chấm bi</button>
+      <button type="button" class="tool paper-type-btn" data-paper-kind="blank">Giấy trắng</button>
+    </div>
+    <div class="panel-field">
+      <div class="field-label">
+        <span>Màu nền giấy</span>
+        <button type="button" class="link-reset" id="paper-color-reset">Mặc định</button>
+      </div>
+      <div class="paper-swatches" id="paper-bg-swatches"></div>
+    </div>
+    <div class="panel-field">
+      <div class="field-label">
+        <span>Màu đường kẻ / chấm</span>
+      </div>
+      <div class="paper-swatches" id="paper-line-swatches"></div>
+    </div>
+  </section>
+
+  <section class="panel list-panel" id="more-panel" aria-label="Công cụ khác" hidden>
+    <header class="panel-heading">
+      <h2>Công cụ khác</h2>
+      <button class="tool icon-only" type="button" data-close-panel data-icon="close" aria-label="Đóng bảng công cụ"></button>
+    </header>
+    <button class="tool panel-action" id="pan" data-mode="pan" data-icon="hand">Di chuyển giấy</button>
+    <button class="tool panel-action" id="laser" data-mode="laser" data-icon="laser">Bút laser</button>
+    <button class="tool panel-action" id="more-redo" data-icon="redo">Làm lại</button>
+  </section>
+
+  <!-- PDF Page Selection Modal -->
+  <div class="modal-backdrop" id="pdf-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pdf-modal-title">
+    <div class="modal-card">
+      <header class="panel-heading">
+        <h2 id="pdf-modal-title">Chọn trang khi chèn PDF</h2>
+        <button class="tool icon-only" type="button" id="pdf-modal-close" data-icon="close" aria-label="Đóng"></button>
+      </header>
+      <div class="pdf-meta" id="pdf-meta">Đang đọc file PDF...</div>
+      <div class="pdf-mode-row">
+        <button type="button" class="tool pdf-mode-btn" id="pdf-mode-all" aria-pressed="false">Tất cả trang</button>
+        <button type="button" class="tool pdf-mode-btn" id="pdf-mode-range" aria-pressed="true">Chọn số trang</button>
+      </div>
+      <div class="panel-field" id="pdf-range-wrap">
+        <label class="field-label" for="pdf-pages-input">
+          <span>Nhập trang cần chèn</span>
+          <output id="pdf-pages-count">0 trang</output>
+        </label>
+        <input id="pdf-pages-input" class="modal-input" type="text" placeholder="Ví dụ: 1-5, 8, 10-12" autocomplete="off">
+        <p class="modal-hint">Hỗ trợ trang lẻ và khoảng trang, ngăn cách bằng dấu phẩy (VD: 1-3, 5, 7-9).</p>
+      </div>
+      <div class="panel-field">
+        <label class="field-label" for="pdf-target-select"><span>Vị trí chèn</span></label>
+        <select id="pdf-target-select" class="modal-input">
+          <option value="new-note">Tạo ghi chú mới trong sổ tay</option>
+          <option value="current-page">Thay nền trang hiện tại</option>
+        </select>
+      </div>
+      <div class="pdf-progress" id="pdf-progress" hidden>
+        <div class="pdf-progress-bar"><div class="pdf-progress-fill" id="pdf-progress-fill"></div></div>
+        <span class="pdf-progress-text" id="pdf-progress-text">Đang xử lý...</span>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="tool modal-btn" id="pdf-modal-cancel">Hủy</button>
+        <button type="button" class="tool modal-btn primary" id="pdf-modal-confirm">Chèn PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Publish & Install App Guide Modal -->
+  <div class="modal-backdrop" id="publish-modal" hidden role="dialog" aria-modal="true" aria-labelledby="publish-modal-title">
+    <div class="modal-card modal-wide">
+      <header class="panel-heading">
+        <h2 id="publish-modal-title">Xuất bản Web & Tải App cho Windows / Điện thoại</h2>
+        <button class="tool icon-only" type="button" id="publish-modal-close" data-icon="close" aria-label="Đóng"></button>
+      </header>
+      <div class="guide-sections">
+        <div class="guide-box">
+          <h3>1. Chạy App độc lập trên Windows & Điện thoại (không thanh trình duyệt)</h3>
+          <p><strong>Chạy ngay trên máy Windows này:</strong> Nhấp đúp file <code>Mo-InkStudy-App.vbs</code> ở thư mục dự án để mở Ink Study trong cửa sổ ứng dụng riêng biệt (không có thanh địa chỉ hay tab trình duyệt).</p>
+          <p><strong>Cài App PWA (Windows Edge/Chrome):</strong> Bấm biểu tượng <em>Cài đặt ứng dụng</em> ở góc phải thanh địa chỉ (hoặc <code>⋮ → Ứng dụng → Cài đặt Ink Study</code>). App chạy offline hoàn toàn và hỗ trợ bấm đúp tệp <code>.is</code> từ File Explorer để mở viết tiếp.</p>
+          <p><strong>Điện thoại (Android / iOS):</strong> Chrome Android bấm <code>⋮ → Cài đặt ứng dụng</code>; Safari iOS bấm <code>Chia sẻ → Thêm vào Màn hình chính</code>.</p>
+        </div>
+        <div class="guide-box">
+          <h3>2. Xuất bản lên Internet miễn phí & Xuất PDF trực tiếp</h3>
+          <p>Thư mục <code>vietink/</code> là web tĩnh thuần — tải lên <strong>GitHub Pages</strong>, <strong>Cloudflare Pages</strong>, <strong>Netlify</strong> hoặc <strong>Vercel</strong> để chạy ngay. Nút <strong>Xuất PDF (.pdf)</strong> tải trực tiếp file <code>.pdf</code> về máy không cần hộp thoại In.</p>
+        </div>
+        <div class="guide-box">
+          <h3>3. Đóng gói thành phần mềm cài đặt (.exe / .msix / .apk)</h3>
+          <p>Có sẵn cấu hình Electron trong <code>desktop-electron/</code> để build <code>.exe</code> cho Windows (cần Node.js), hoặc dán link HTTPS vào <strong>PWABuilder.com</strong> để xuất <code>.msix</code> (Windows) và <code>.apk/.aab</code> (Android).</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="tool modal-btn primary" id="publish-modal-ok">Đã hiểu</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

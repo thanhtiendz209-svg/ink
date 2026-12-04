@@ -1,0 +1,42 @@
+{
+  "name": "ink-study-desktop",
+  "version": "0.21.0",
+  "description": "Ink Study — Ứng dụng ghi chú viết tay, vẽ hình học không gian và PDF tách dòng cho Windows",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.inkstudy.desktop",
+    "productName": "Ink Study",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "../vietink/**/*"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "is",
+        "name": "Ink Study Note",
+        "description": "Tệp ghi chú tạm Ink Study (.is)",
+        "icon": "../vietink/icons/favicon.ico",
+        "role": "Editor"
+      }
+    ],
+    "win": {
+      "target": ["nsis", "portable"],
+      "icon": "../vietink/icons/favicon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
