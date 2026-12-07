@@ -9,12 +9,12 @@
   <meta name="apple-mobile-web-app-title" content="Ink Study">
   <meta name="description" content="Ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập trên Web, Windows và điện thoại.">
   <title>Ink Study</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=0.24.0">
-  <link rel="icon" href="./icons/favicon.ico?v=0.24.0">
-  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.24.0">
-  <link rel="stylesheet" href="./editor.css?v=0.24.0">
-  <script defer src="./install.js?v=0.24.0"></script>
-  <script type="module" src="./app.js?v=0.24.0"></script>
+  <link rel="manifest" href="./manifest.webmanifest?v=0.28.0">
+  <link rel="icon" href="./icons/favicon.ico?v=0.28.0">
+  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.28.0">
+  <link rel="stylesheet" href="./editor.css?v=0.28.0">
+  <script defer src="./install.js?v=0.28.0"></script>
+  <script type="module" src="./app.js?v=0.28.0"></script>
 </head>
 <body class="scrble">
   <nav class="ribbon" aria-label="Công cụ viết và vẽ">
@@ -53,7 +53,10 @@
         <button class="tool major-tool" id="shape-options" data-icon="shapes" title="Hình học phẳng & không gian" aria-label="Chọn kiểu hình" aria-expanded="false" aria-controls="shape-panel">
           <span>Hình</span>
         </button>
-        <button class="tool major-tool" id="more-options" data-icon="more" title="Di chuyển giấy / Laser" aria-label="Công cụ khác" aria-expanded="false" aria-controls="more-panel">
+        <button class="tool major-tool" id="laser" data-mode="laser" data-icon="laser" title="Bút laser (L) · Nhấn Cách để xóa nét" aria-label="Bút laser">
+          <span class="tool-label">Laser</span>
+        </button>
+        <button class="tool major-tool" id="more-options" data-icon="more" title="Di chuyển giấy / Dán ảnh" aria-label="Công cụ khác" aria-expanded="false" aria-controls="more-panel">
           <span>Thêm</span>
         </button>
         <button class="tool major-tool" id="gap-tool" type="button" data-mode="bg-stretch" data-icon="gap" title="Chèn & xóa khoảng trống PDF" aria-label="Chèn dòng" hidden>
@@ -161,6 +164,7 @@
       <button class="tool doc-action" id="new" type="button" data-icon="new">Ghi chú mới</button>
       <button class="tool doc-action" id="page-delete" type="button" data-icon="trash">Xóa trang</button>
       <button class="tool doc-action" id="insert-image" type="button" data-icon="image">Thêm ảnh</button>
+      <button class="tool doc-action" id="paste-image" type="button" data-icon="paste">Dán ảnh (Ctrl+V)</button>
       <button class="tool doc-action" id="import-pdf" type="button" data-icon="download">Chèn PDF</button>
       <button class="tool doc-action" id="export-png" type="button" data-icon="image">Xuất PNG</button>
       <button class="tool doc-action accent" id="export-pdf" type="button" data-icon="pdf">Xuất PDF (.pdf)</button>
@@ -267,7 +271,9 @@
     </header>
     <div class="shape-grid" role="listbox" aria-label="Kiểu hình học">
       <button class="shape-cell" data-shape="line" data-stroke="solid" title="Đường thẳng" aria-label="Đường thẳng"><svg viewBox="0 0 24 24"><path d="M4 18 20 6"/></svg></button>
-      <button class="shape-cell" data-shape="arrow" title="Mũi tên" aria-label="Mũi tên"><svg viewBox="0 0 24 24"><path d="M4 18 17 7m0 0h-5m5 0v5"/></svg></button>
+      <button class="shape-cell" data-shape="line" data-stroke="dashed" title="Đường thẳng nét đứt" aria-label="Đường thẳng nét đứt"><svg viewBox="0 0 24 24"><path stroke-dasharray="3.2 2.4" d="M4 18 20 6"/></svg></button>
+      <button class="shape-cell" data-shape="arrow" data-stroke="solid" title="Mũi tên" aria-label="Mũi tên"><svg viewBox="0 0 24 24"><path d="M4 18 17 7m0 0h-5m5 0v5"/></svg></button>
+      <button class="shape-cell" data-shape="arrow" data-stroke="dashed" title="Mũi tên nét đứt" aria-label="Mũi tên nét đứt"><svg viewBox="0 0 24 24"><path stroke-dasharray="3.2 2.4" d="M4 18 17 7"/><path d="M12 7h5v5"/></svg></button>
       <button class="shape-cell" data-shape="circle" title="Hình tròn" aria-label="Hình tròn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg></button>
       <button class="shape-cell" data-shape="ellipse" title="Hình elip" aria-label="Hình elip"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="5"/></svg></button>
       <button class="shape-cell" data-shape="square" title="Hình vuông" aria-label="Hình vuông"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
@@ -333,7 +339,7 @@
       <button class="tool icon-only" type="button" data-close-panel data-icon="close" aria-label="Đóng bảng công cụ"></button>
     </header>
     <button class="tool panel-action" id="pan" data-mode="pan" data-icon="hand">Di chuyển giấy</button>
-    <button class="tool panel-action" id="laser" data-mode="laser" data-icon="laser">Bút laser</button>
+    <button class="tool panel-action" id="more-paste-image" data-icon="paste">Dán ảnh</button>
     <button class="tool panel-action" id="more-redo" data-icon="redo">Làm lại</button>
   </section>
 

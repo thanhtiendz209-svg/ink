@@ -1,4 +1,4 @@
-import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.22.0';
+import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.28.0';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -23,7 +23,9 @@ const icons = {
   chevron: '<path d="m6 9 6 6 6-6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   line: '<path d="M4 18 20 6"/>',
+  line_dashed: '<path stroke-dasharray="3.2 2.4" d="M4 18 20 6"/>',
   arrow: '<path d="M4 18 17 7m0 0h-5m5 0v5"/>',
+  arrow_dashed: '<path stroke-dasharray="3.2 2.4" d="M4 18 17 7"/><path d="M12 7h5v5"/>',
   circle: '<circle cx="12" cy="12" r="7"/>',
   ellipse: '<ellipse cx="12" cy="12" rx="8" ry="5"/>',
   square: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
@@ -56,6 +58,7 @@ const icons = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   print: '<path d="M6 9V4h12v5M6 17H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="6"/>',
   text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+  paste: '<rect x="8" y="4" width="8" height="3" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>',
 };
 
 function icon(name) {
@@ -404,13 +407,14 @@ function activate(next) {
   const shapeActive = Object.hasOwn(shapeNames, mode);
   shapeButton.setAttribute('aria-pressed', shapeActive);
   const shapeSvg = shapeButton.querySelector('svg');
-  if (shapeSvg) shapeSvg.outerHTML = icon(shapeActive ? shape : 'shapes');
+  const shapeIcon = shapeStroke === 'dashed' && (shape === 'line' || shape === 'arrow') ? `${shape}_dashed` : shape;
+  if (shapeSvg) shapeSvg.outerHTML = icon(shapeActive ? shapeIcon : 'shapes');
   const more = $('more-options');
-  const actionIcon = mode === 'pan' ? 'hand' : mode === 'laser' ? 'laser' : 'more';
+  const actionIcon = mode === 'pan' ? 'hand' : 'more';
   const moreSvg = more?.querySelector('svg');
   if (moreSvg) moreSvg.outerHTML = icon(actionIcon);
   const moreLabel = more?.querySelector('span');
-  if (moreLabel) moreLabel.textContent = mode === 'pan' ? 'Di chuyển' : mode === 'laser' ? 'Laser' : 'Thêm';
+  if (moreLabel) moreLabel.textContent = mode === 'pan' ? 'Di chuyển' : 'Thêm';
   if (more) more.setAttribute('aria-pressed', actionIcon !== 'more');
   updateBrush();
   if (Object.hasOwn(shapeNames, next)) applyShapeStyle();
@@ -437,7 +441,10 @@ function updateBrush() {
     button.setAttribute('aria-pressed', button.dataset.color === brush.color);
   }
   for (const button of all('[data-nib]')) button.setAttribute('aria-pressed', button.dataset.nib === nib);
-  for (const button of all('[data-shape]')) button.setAttribute('aria-pressed', button.dataset.shape === shape);
+  for (const button of all('[data-shape]')) {
+    const active = button.dataset.shape === shape && (button.dataset.stroke || 'solid') === shapeStroke;
+    button.setAttribute('aria-pressed', active);
+  }
 }
 
 function setColor(color) {
@@ -886,6 +893,70 @@ $('image-input').onchange = async (event) => {
     alert(err.message || String(err));
   }
 };
+
+async function pasteImageFile(file) {
+  await editor.insertImageFile(file);
+  activate('select');
+  showToast('Đã dán hình ảnh vào trang');
+}
+
+async function pasteFromClipboardApi() {
+  closeDocSheet();
+  closePanel();
+  if (!navigator.clipboard?.read) {
+    showToast('Trình duyệt không hỗ trợ nút dán — hãy nhấn Ctrl+V trực tiếp trên trang.');
+    return;
+  }
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find(t => t.startsWith('image/'));
+      if (!imgType) continue;
+      const blob = await item.getType(imgType);
+      const ext = imgType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
+      const file = new File([blob], `pasted-image.${ext}`, { type: imgType });
+      await pasteImageFile(file);
+      return;
+    }
+    showToast('Chưa thấy hình ảnh nào trong bộ nhớ tạm.');
+  } catch {
+    showToast('Không đọc được bộ nhớ tạm — hãy nhấn Ctrl+V trực tiếp trên trang.');
+  }
+}
+
+if ($('paste-image')) $('paste-image').onclick = pasteFromClipboardApi;
+if ($('more-paste-image')) $('more-paste-image').onclick = pasteFromClipboardApi;
+
+document.addEventListener('paste', async (event) => {
+  const target = event.target;
+  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return;
+  const cd = event.clipboardData;
+  if (!cd) return;
+  let imageFile = null;
+  if (cd.items?.length) {
+    for (const item of cd.items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        imageFile = item.getAsFile();
+        if (imageFile) break;
+      }
+    }
+  }
+  if (!imageFile && cd.files?.length) {
+    for (const f of cd.files) {
+      if (f.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name || '')) {
+        imageFile = f;
+        break;
+      }
+    }
+  }
+  if (!imageFile) return;
+  event.preventDefault();
+  try {
+    await pasteImageFile(imageFile);
+  } catch (err) {
+    alert(err.message || String(err));
+  }
+});
 $('zoom-out').onclick = () => editor.zoomBy(1 / 1.2);
 $('zoom-in').onclick = () => editor.zoomBy(1.2);
 $('zoom-fit').onclick = () => editor.fit();
@@ -943,6 +1014,7 @@ document.addEventListener('keydown', (event) => {
   if (key === 'e') activate('eraser');
   if (key === 'v') activate('select');
   if (key === 't') activate('text');
+  if (key === 'l') activate('laser');
 });
 
 function formatUpdated(ts) {
@@ -975,6 +1047,15 @@ function renderLibraryTree(library) {
     nameInput.onchange = () => {
       if (!editor.renameNotebook(notebook.id, nameInput.value)) nameInput.value = notebook.name;
     };
+    const addNoteBtn = document.createElement('button');
+    addNoteBtn.type = 'button';
+    addNoteBtn.className = 'tool icon-only notebook-add-note';
+    addNoteBtn.title = `Tạo ghi chú mới trong "${notebook.name}"`;
+    addNoteBtn.setAttribute('aria-label', 'Tạo ghi chú mới trong sổ này');
+    addNoteBtn.innerHTML = icon('plus');
+    addNoteBtn.onclick = () => {
+      editor.newNote(notebook.id);
+    };
     const delNb = document.createElement('button');
     delNb.type = 'button';
     delNb.className = 'tool icon-only notebook-delete';
@@ -985,7 +1066,7 @@ function renderLibraryTree(library) {
       if (!confirm(`Xóa sổ "${notebook.name}" và mọi ghi chú trong sổ?`)) return;
       if (!editor.deleteNotebook(notebook.id)) alert('Không xóa được. Cần còn ít nhất một sổ và một ghi chú.');
     };
-    head.append(nameInput, delNb);
+    head.append(nameInput, addNoteBtn, delNb);
 
     const list = document.createElement('div');
     list.className = 'notebook-notes';

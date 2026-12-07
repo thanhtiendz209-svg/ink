@@ -67,7 +67,7 @@ svg { display: block; flex: none; }
 #paper-canvas[data-tool="select"],
 #paper-canvas[data-tool="line"],
 #paper-canvas[data-tool="arrow"],
-#paper-canvas[data-tool="laser"] { cursor: crosshair; }
+#paper-canvas[data-tool="laser"] { cursor: default; }
 #paper-canvas[data-tool="eraser"] { cursor: none; }
 
 /* Floating Acrylic Top Ribbon (Scrble Ink) */
@@ -821,7 +821,7 @@ body.drag-over #stage::after {
 .note-item .note-item-body { flex: 1; min-width: 0; }
 .note-item .note-item-title { display: block; font-size: .85rem; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-item .note-item-meta { display: block; font-size: .72rem; color: var(--muted); font-weight: 500; }
-.note-item .note-delete, .notebook-head .notebook-delete { width: 1.8rem; height: 1.8rem; min-width: 1.8rem; flex: none; opacity: .7; }
+.note-item .note-delete, .notebook-head .notebook-delete, .notebook-head .notebook-add-note { width: 1.8rem; height: 1.8rem; min-width: 1.8rem; flex: none; opacity: .75; }
 
 /* Document / Export / Publish Sheet */
 .doc-sheet {

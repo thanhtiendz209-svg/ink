@@ -958,7 +958,8 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   let gesture = null;
   let pointerGroup = new Map();
   let pinch = null;
-  let laser = null;
+  let lasers = [];
+  let activeLaser = null;
   let editingTextMark = null;
   let width = 1;
   let height = 1;
@@ -1209,7 +1210,6 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     if (!frame) frame = requestAnimationFrame(now => {
       frame = 0;
       draw(ctx, now);
-      if (laser?.stopped) requestDraw();
     });
   }
 
@@ -1721,6 +1721,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
             const startPt = mark.pts[0];
             const endPt = mark.pts.at(-1);
             const head = arrowHead(startPt, endPt, Math.max(12, ruleWidth(mark) * 3));
+            context.setLineDash([]);
             context.beginPath();
             context.moveTo(head[0].x, head[0].y);
             context.lineTo(head[1].x, head[1].y);
@@ -2010,10 +2011,8 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const box = rectangle(gesture.start, gesture.end);
       selectionOutline(context, box, { x: 0, y: 0 }, true);
     }
-    if (overlays && laser) {
-      const opacity = laser.stopped ? Math.max(0, 1 - (now - laser.stopped) / 1500) : 1;
-      if (opacity > 0) paintMark(context, laser.mark, { live: true, opacity });
-      else laser = null;
+    if (overlays && lasers.length) {
+      for (const lm of lasers) paintMark(context, lm, { live: true });
     }
 
     gapControls = [];
@@ -2304,7 +2303,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
           gesture.last = world;
         }
       } else {
-        const mark = gesture.kind === 'laser' ? laser.mark : gesture.mark;
+        const mark = gesture.kind === 'laser' ? activeLaser : gesture.mark;
         if (shapeKinds.has(mark.type)) {
           mark.pts[1] = world;
         } else if (length(subtract(world, mark.pts.at(-1))) >= 0.35 / camera.z) {
@@ -2320,7 +2319,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
 
   function startPinch() {
     gesture = null;
-    laser = null;
+    activeLaser = null;
     const [first, second] = [...pointerGroup.values()].map(pointer => pointer.point);
     pinch = {
       camera: { ...camera },
@@ -2568,7 +2567,8 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       }
       if (tool === 'fountain') start.pressure = fountainPressure(event);
       if (tool === 'laser') {
-        laser = { mark, stopped: 0 };
+        activeLaser = mark;
+        lasers.push(mark);
         gesture = { ...base, kind: 'laser' };
       } else {
         if (shapeKinds.has(tool)) mark.pts.push(start);
@@ -2597,7 +2597,11 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       requestDraw();
       return;
     }
-    if (finished.kind === 'laser' && laser) laser.stopped = performance.now();
+    if (finished.kind === 'laser') {
+      activeLaser = null;
+      requestDraw();
+      return;
+    }
     if (canceled) {
       if (finished.beforeNote) {
         note = finished.beforeNote;
@@ -2710,7 +2714,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   }
 
   function cancelInteraction() {
-    if (gesture?.kind === 'laser' && laser) laser.stopped = performance.now();
+    activeLaser = null;
     gesture = null;
     pointerGroup.clear();
     pinch = null;
@@ -2794,8 +2798,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     changed({ save: true, scene: true, lib: false });
   }
 
-  function insertImageFile(file) {
-    if (!file || !file.type.startsWith('image/')) return Promise.reject(new Error('Không phải ảnh'));
+  function insertImageFile(file, { at } = {}) {
+    const isImg = file && (file.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file.name || ''));
+    if (!isImg) return Promise.reject(new Error('Không phải ảnh'));
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('Không đọc được ảnh'));
@@ -2806,11 +2811,16 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
           const imgScale = Math.min(1, maxW / img.width, 600 / img.height);
           const w = Math.round(img.width * imgScale);
           const h = Math.round(img.height * imgScale);
+          const visTop = Math.max(40, -camera.y / camera.z + 40);
+          const x = at?.x !== undefined
+            ? clamp(at.x - w / 2, 20, paperWidth - w - 20)
+            : Math.round((paperWidth - w) / 2);
+          const y = at?.y !== undefined ? Math.max(20, at.y - h / 2) : visTop;
           const mark = {
             type: 'image',
             src: reader.result,
-            x: 40,
-            y: Math.max(40, -camera.y / camera.z + 40),
+            x,
+            y,
             w, h, rot: 0,
           };
           selection = new Set([mark]);
@@ -3021,6 +3031,13 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   function spaceDown(event) {
     if (event.code !== 'Space' || event.defaultPrevented) return;
     if (event.target instanceof Element && event.target.closest('input, textarea, select, button, [contenteditable=true]')) return;
+    if (tool === 'laser' && lasers.length) {
+      event.preventDefault();
+      lasers = [];
+      activeLaser = null;
+      requestDraw();
+      return;
+    }
     if (event.target instanceof Element &&
       (event.target === document.body || stage.contains(event.target))) {
       event.preventDefault();
@@ -3244,9 +3261,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   function createNotebook(name = 'Sổ mới') {
     const nb = { id: uid('nb'), name: String(name || 'Sổ mới').trim() || 'Sổ mới', createdAt: Date.now() };
     library = { ...library, notebooks: [...library.notebooks, nb] };
-    writeLibraryAsync(library);
-    libraryDirty = true;
-    notify(true);
+    createNote(nb.id);
     return nb;
   }
 
@@ -3477,6 +3492,10 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     setTool(next) {
       if (!tools.has(next) || next === tool) return;
       cancelInteraction();
+      if (next !== 'laser' && lasers.length) {
+        lasers = [];
+        activeLaser = null;
+      }
       tool = next;
       if (next !== 'select') selection = new Set();
       changed({ scene: false });
