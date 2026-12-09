@@ -3,9 +3,11 @@ import {
   idbSetLibrary,
   idbSavePdf,
   idbLoadPdf,
+  idbDeletePdf,
+  idbListPdfIds,
   arrayBufferToBase64,
   base64ToArrayBuffer,
-} from './storage.js?v=0.22.0';
+} from './storage.js?v=0.30.0';
 
 const storageKey = 'vietink-trial-2026-v2';
 const libraryKey = 'vietink-library-v1';
@@ -658,23 +660,33 @@ function smoothPoints(points, interpolate = lerp) {
   return result;
 }
 
-function fountainPoints(samples) {
+function fountainPoints(samples, fast = false) {
+  let prevWeight = 0.7;
+  const n = samples.length;
   const weighted = samples.map((sample, index) => {
     const before = samples[Math.max(0, index - 1)];
-    const after = samples[Math.min(samples.length - 1, index + 1)];
+    const after = samples[Math.min(n - 1, index + 1)];
     const direction = subtract(after, before);
     const span = length(direction);
     const across = span > pointEpsilon
       ? Math.min(1, Math.abs(0.5 * direction.x + 0.866 * direction.y) / span)
       : 0.7;
     const pressure = sample.pressure ?? 0.72;
+    let rawWeight = (0.28 + 0.72 * across) * (0.45 + 0.55 * pressure);
+    if (!fast && n >= 4) {
+      if (index === 0) rawWeight *= 0.82;
+      else if (index === n - 1) rawWeight *= 0.68;
+      else if (index === n - 2) rawWeight *= 0.86;
+    }
+    const weight = index === 0 ? rawWeight : (prevWeight * 0.35 + rawWeight * 0.65);
+    prevWeight = weight;
     return {
       x: sample.x,
       y: sample.y,
-      weight: (0.25 + 0.75 * across) * (0.45 + 0.55 * pressure),
+      weight,
     };
   });
-  return smoothPoints(weighted, inkLerp);
+  return fast ? weighted : smoothPoints(weighted, inkLerp);
 }
 
 function addInkDisk(path, point, radius) {
@@ -926,7 +938,7 @@ function makeSweep(start, end) {
   return { start, end, span, axis, normal: { x: -axis.y, y: axis.x } };
 }
 
-export function createEditor(canvas, { onChange = () => {}, onEditText = () => {} } = {}) {
+export function createEditor(canvas, { onChange = () => {}, onEditText = () => {}, onPalmAutoEnabled = () => {}, onHoldSnap = () => {} } = {}) {
   const ctx = canvas.getContext('2d');
   const stage = canvas.parentElement;
   const initialSync = loadLibrarySync();
@@ -952,6 +964,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   let brush = { color: '#26364c', width: 3, dashed: false, strokeStyle: 'solid', shapeFill: null };
   let eraserSize = eraserSizes.initial;
   let palmRejection = false;
+  let palmAutoPrompted = false;
+  let holdSnapTimer = 0;
+  let holdSnapAnchor = null;
   let selection = new Set();
   let undoStack = [];
   let redoStack = [];
@@ -1016,6 +1031,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       canUndo: Boolean(undoStack.length),
       canRedo: Boolean(redoStack.length),
       selectedCount: selection.size,
+      palmRejection,
       saved,
       saveError,
       hasBackground: Boolean(p.bg),
@@ -1087,11 +1103,36 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         await idbSetLibrary(library);
         tryWriteLocalStorage(library);
       }
+      cleanupUnusedPdfs();
     } catch {
       // Fallback gracefully to localStorage if IndexedDB is blocked
     }
   }
   initIndexedDb();
+
+  async function cleanupUnusedPdfs() {
+    try {
+      const used = new Set();
+      const scanPages = (pages) => {
+        if (!Array.isArray(pages)) return;
+        for (const p of pages) {
+          if (p?.bg?.pdfId) used.add(p.bg.pdfId);
+        }
+      };
+      for (const n of library.notes) scanPages(n.pages);
+      scanPages(note.pages);
+      for (const h of undoStack) scanPages(h.pages);
+      for (const h of redoStack) scanPages(h.pages);
+      const allKeys = await idbListPdfIds();
+      for (const key of allKeys) {
+        if (typeof key === 'string' && !used.has(key)) {
+          await idbDeletePdf(key).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 
   function persistCameraOnly() {
     clearTimeout(cameraTimer);
@@ -1295,17 +1336,29 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
 
     const bounds = rectangle(points[0], points[0]);
     const fountain = mark.type === 'fountain';
+    const isShape = shapeKinds.has(mark.type);
     const path = fountain ? fountainPath(points, mark) : new Path2D();
-    if (!fountain) path.moveTo(points[0].x, points[0].y);
     for (const point of points.slice(1)) {
       bounds.left = Math.min(bounds.left, point.x);
       bounds.right = Math.max(bounds.right, point.x);
       bounds.top = Math.min(bounds.top, point.y);
       bounds.bottom = Math.max(bounds.bottom, point.y);
-      if (!fountain) path.lineTo(point.x, point.y);
     }
-    if (!fountain && points.length === 1) path.lineTo(points[0].x + 0.01, points[0].y);
-    result = { points, bounds: inflate(bounds, ruleWidth(mark) / 2), path };
+    if (!fountain) {
+      path.moveTo(points[0].x, points[0].y);
+      if (points.length === 1) {
+        path.lineTo(points[0].x + 0.01, points[0].y);
+      } else if (isShape) {
+        for (const point of points.slice(1)) path.lineTo(point.x, point.y);
+      } else {
+        traceSmooth(points,
+          (_, control, end) => path.quadraticCurveTo(control.x, control.y, end.x, end.y),
+          (_, end) => path.lineTo(end.x, end.y),
+        );
+      }
+    }
+    const hitPoints = (!fountain && !isShape && points.length >= 3) ? smoothPoints(points) : points;
+    result = { points: hitPoints, bounds: inflate(bounds, ruleWidth(mark) / 2), path };
     geometry.set(mark, result);
     return result;
   }
@@ -1634,7 +1687,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     const points = mark.pts;
     if (mark.type === 'fountain') {
       context.fillStyle = mark.color;
-      context.fill(live ? fountainPath(fountainPoints(points), mark) : markGeometry(mark).path);
+      context.fill(live ? fountainPath(fountainPoints(points, true), mark) : markGeometry(mark).path);
       context.restore();
       return;
     }
@@ -2305,16 +2358,106 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       } else {
         const mark = gesture.kind === 'laser' ? activeLaser : gesture.mark;
         if (shapeKinds.has(mark.type)) {
-          mark.pts[1] = world;
-        } else if (length(subtract(world, mark.pts.at(-1))) >= 0.35 / camera.z) {
-          if (mark.type === 'fountain') {
-            world.pressure = fountainPressure(sample, mark.pts.at(-1).pressure);
+          if (!gesture.snapped || mark.type === 'line') {
+            mark.pts[1] = world;
           }
-          mark.pts.push(world);
+        } else {
+          const prev = mark.pts.at(-1);
+          const dist = length(subtract(world, prev));
+          if (dist >= 0.7 / camera.z) {
+            // Adaptive EMA stabilization: reduces jitter when writing slowly, tracks tip closely when moving fast
+            const blend = clamp(dist / (5.5 / camera.z), 0.42, 0.94);
+            const stabilized = lerp(prev, world, blend);
+            if (mark.type === 'fountain') {
+              stabilized.pressure = fountainPressure(sample, prev.pressure);
+            }
+            mark.pts.push(stabilized);
+          }
+          if (gesture.kind === 'draw' && (mark.type === 'pen' || mark.type === 'fountain' || mark.type === 'pencil')) {
+            if (!holdSnapAnchor || length(subtract(world, holdSnapAnchor)) >= 5 / camera.z) {
+              scheduleHoldSnap(world);
+            }
+          }
         }
       }
     }
     requestDraw();
+  }
+
+  function clearHoldSnap() {
+    clearTimeout(holdSnapTimer);
+    holdSnapTimer = 0;
+    holdSnapAnchor = null;
+  }
+
+  function recognizeFreehandShape(pts) {
+    if (!pts || pts.length < 2) return null;
+    const start = pts[0];
+    const end = pts.at(-1);
+    const span = length(subtract(end, start));
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const pt of pts) {
+      left = Math.min(left, pt.x);
+      right = Math.max(right, pt.x);
+      top = Math.min(top, pt.y);
+      bottom = Math.max(bottom, pt.y);
+    }
+    const w = right - left;
+    const h = bottom - top;
+    const diag = Math.hypot(w, h);
+
+    // 1. Check straight line
+    if (span >= 24 / camera.z) {
+      let maxDev = 0;
+      for (const pt of pts) {
+        maxDev = Math.max(maxDev, distanceToSegment(pt, start, end));
+      }
+      if (maxDev <= Math.max(11 / camera.z, span * 0.085)) {
+        return { type: 'line', pts: [{ x: start.x, y: start.y }, { x: end.x, y: end.y }] };
+      }
+    }
+
+    // 2. Check closed circle / ellipse
+    if (pts.length >= 8 && w >= 20 / camera.z && h >= 20 / camera.z &&
+        length(subtract(end, start)) <= Math.max(30 / camera.z, diag * 0.30)) {
+      const cx = (left + right) / 2;
+      const cy = (top + bottom) / 2;
+      const rx = Math.max(1, w / 2);
+      const ry = Math.max(1, h / 2);
+      let errSum = 0;
+      for (const pt of pts) {
+        const norm = Math.hypot((pt.x - cx) / rx, (pt.y - cy) / ry);
+        errSum += Math.abs(norm - 1);
+      }
+      if (errSum / pts.length <= 0.24) {
+        if (Math.abs(w - h) <= Math.max(w, h) * 0.22) {
+          const side = (w + h) / 2;
+          const half = side / 2;
+          return { type: 'circle', pts: [{ x: cx - half, y: cy - half }, { x: cx + half, y: cy + half }] };
+        }
+        return { type: 'ellipse', pts: [{ x: left, y: top }, { x: right, y: bottom }] };
+      }
+    }
+    return null;
+  }
+
+  function scheduleHoldSnap(anchor) {
+    clearTimeout(holdSnapTimer);
+    holdSnapAnchor = anchor;
+    holdSnapTimer = setTimeout(() => {
+      holdSnapTimer = 0;
+      if (!gesture || gesture.kind !== 'draw' || gesture.snapped) return;
+      const m = gesture.mark;
+      if (m.type !== 'pen' && m.type !== 'fountain' && m.type !== 'pencil') return;
+      const rec = recognizeFreehandShape(m.pts);
+      if (!rec) return;
+      gesture.snapped = true;
+      m.type = rec.type;
+      m.pts = rec.pts;
+      m.strokeStyle = m.dashed ? 'dashed' : 'solid';
+      requestDraw();
+      onHoldSnap(rec.type);
+    }, 2000);
   }
 
   function startPinch() {
@@ -2436,6 +2579,13 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     if (pointerGroup.size >= 2) {
       if (pointerGroup.size === 2) startPinch();
       return;
+    }
+
+    if (event.pointerType === 'pen' && !palmRejection && !palmAutoPrompted) {
+      palmRejection = true;
+      palmAutoPrompted = true;
+      notify(false);
+      onPalmAutoEnabled();
     }
 
     if (palmRejection && event.pointerType === 'touch' && tool !== 'bg-stretch') {
@@ -2573,6 +2723,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       } else {
         if (shapeKinds.has(tool)) mark.pts.push(start);
         gesture = { ...base, kind: 'draw', mark };
+        if (tool === 'pen' || tool === 'fountain' || tool === 'pencil') {
+          scheduleHoldSnap(start);
+        }
       }
     }
     requestDraw();
@@ -2590,6 +2743,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       return;
     }
     if (!gesture || gesture.pointer !== event.pointerId) return;
+    clearHoldSnap();
     const finished = gesture;
     gesture = null;
     if (finished.kind === 'pan') {
@@ -2663,7 +2817,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const shape = shapeKinds.has(mark.type);
       if (!shape || length(subtract(mark.pts[0], mark.pts.at(-1))) > 1 / camera.z) {
         const pts = shape ? mark.pts
-          : mark.type === 'fountain' ? fountainPoints(mark.pts) : smoothPoints(mark.pts);
+          : mark.type === 'fountain' ? fountainPoints(mark.pts, false) : mark.pts;
         const complete = { ...mark, pts, smooth: true };
         commit(withPage(p => ({
           ...p,
@@ -2714,6 +2868,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   }
 
   function cancelInteraction() {
+    clearHoldSnap();
     activeLaser = null;
     gesture = null;
     pointerGroup.clear();
@@ -2761,6 +2916,37 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     return true;
   }
 
+  function restyleSelection({ color, width: size } = {}) {
+    if (!selection.size) return false;
+    const nextColor = typeof color === 'string' && color ? color : null;
+    const nextWidth = Number.isFinite(size) ? clamp(size, 0.4, 60) : null;
+    if (!nextColor && nextWidth === null) return false;
+    let changedAny = false;
+    const nextSelection = new Set();
+    const marks = page().marks.map(mark => {
+      if (!selection.has(mark)) return mark;
+      if (mark.type === 'image') {
+        nextSelection.add(mark);
+        return mark;
+      }
+      const patch = {};
+      if (nextColor && mark.color !== nextColor) patch.color = nextColor;
+      if (nextWidth !== null && mark.type !== 'text' && mark.w !== nextWidth) patch.w = nextWidth;
+      if (!Object.keys(patch).length) {
+        nextSelection.add(mark);
+        return mark;
+      }
+      changedAny = true;
+      const updated = { ...mark, ...patch };
+      nextSelection.add(updated);
+      return updated;
+    });
+    if (!changedAny) return false;
+    selection = nextSelection;
+    commit(withPage(p => ({ ...p, marks })));
+    return true;
+  }
+
   function addPage(after = true) {
     cancelInteraction();
     selection = new Set();
@@ -2785,6 +2971,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     note = { ...note, pages, pageIndex };
     camera = fittedCamera();
     changed({ save: true, scene: true, lib: true });
+    cleanupUnusedPdfs();
     return true;
   }
 
@@ -3231,6 +3418,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   function clearBackground() {
     if (!page().bg) return false;
     commit(withPage(p => ({ ...p, bg: null })));
+    cleanupUnusedPdfs();
     return true;
   }
 
@@ -3290,6 +3478,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     libraryDirty = true;
     if (activeNoteId !== noteId) switchToNote(activeNoteId);
     else notify(true);
+    cleanupUnusedPdfs();
     return true;
   }
 
@@ -3341,6 +3530,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     libraryDirty = true;
     if (id === noteId) switchToNote(activeNoteId);
     else notify(true);
+    cleanupUnusedPdfs();
     return true;
   }
 
@@ -3358,16 +3548,50 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     return true;
   }
 
-  function exportBackup() {
-    pendingSave = true;
-    persist();
-    return JSON.stringify(library);
+  async function collectPdfBlobs(pagesList) {
+    const pdfBlobs = {};
+    for (const p of pagesList) {
+      const pdfId = p.bg?.pdfId;
+      if (pdfId && !pdfBlobs[pdfId]) {
+        const buf = await idbLoadPdf(pdfId).catch(() => null);
+        if (buf) pdfBlobs[pdfId] = arrayBufferToBase64(buf);
+      }
+    }
+    return pdfBlobs;
   }
 
-  function importBackup(jsonText) {
+  async function restorePdfBlobs(pdfBlobs, pagesList) {
+    if (!pdfBlobs || typeof pdfBlobs !== 'object') return;
+    const idMap = new Map();
+    for (const [oldId, b64] of Object.entries(pdfBlobs)) {
+      if (typeof b64 === 'string' && b64) {
+        const newId = uid('pdf');
+        await idbSavePdf(newId, base64ToArrayBuffer(b64)).catch(() => {});
+        idMap.set(oldId, newId);
+      }
+    }
+    for (const p of pagesList) {
+      if (p.bg?.pdfId && idMap.has(p.bg.pdfId)) p.bg.pdfId = idMap.get(p.bg.pdfId);
+    }
+  }
+
+  async function exportBackup() {
+    pendingSave = true;
+    persist();
+    const allPages = library.notes.flatMap(n => Array.isArray(n.pages) ? n.pages : []);
+    const pdfBlobs = await collectPdfBlobs(allPages);
+    const payload = Object.keys(pdfBlobs).length ? { ...library, pdfBlobs } : library;
+    return JSON.stringify(payload);
+  }
+
+  async function importBackup(jsonText) {
     const parsed = JSON.parse(jsonText);
     const ok = sanitizeLibrary(parsed);
     if (!ok) throw new Error('File sao lưu không hợp lệ.');
+    await restorePdfBlobs(
+      parsed?.pdfBlobs,
+      ok.notes.flatMap(n => Array.isArray(n.pages) ? n.pages : []),
+    );
     library = ok;
     writeLibraryAsync(library);
     const target = activeEntry();
@@ -3382,20 +3606,14 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     invalidateScene();
     notify(true);
     requestDraw();
+    cleanupUnusedPdfs();
     return true;
   }
 
   async function exportIsData() {
     pendingSave = true;
     persist();
-    const pdfBlobs = {};
-    for (const p of note.pages) {
-      const pdfId = p.bg?.pdfId;
-      if (pdfId && !pdfBlobs[pdfId]) {
-        const buf = await idbLoadPdf(pdfId).catch(() => null);
-        if (buf) pdfBlobs[pdfId] = arrayBufferToBase64(buf);
-      }
-    }
+    const pdfBlobs = await collectPdfBlobs(note.pages);
     const payload = {
       format: 'ink-study-note',
       version: 2,
@@ -3432,19 +3650,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     }
 
     // Restore embedded PDF buffers into IndexedDB with fresh IDs
-    if (parsed?.pdfBlobs && typeof parsed.pdfBlobs === 'object') {
-      const idMap = new Map();
-      for (const [oldId, b64] of Object.entries(parsed.pdfBlobs)) {
-        if (typeof b64 === 'string' && b64) {
-          const newId = uid('pdf');
-          await idbSavePdf(newId, base64ToArrayBuffer(b64)).catch(() => {});
-          idMap.set(oldId, newId);
-        }
-      }
-      for (const p of normalized.pages) {
-        if (p.bg?.pdfId && idMap.has(p.bg.pdfId)) p.bg.pdfId = idMap.get(p.bg.pdfId);
-      }
-    }
+    await restorePdfBlobs(parsed?.pdfBlobs, normalized.pages);
 
     const nbId = library.notes.find(n => n.id === noteId)?.notebookId || library.notebooks[0].id;
     pendingSave = true;
@@ -3511,7 +3717,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       if (Number.isFinite(size)) eraserSize = clamp(size, eraserSizes.min, eraserSizes.max);
     },
     setPalmRejection(enabled) {
+      palmAutoPrompted = true;
       palmRejection = Boolean(enabled);
+      notify(false);
     },
     setPaper(paper) {
       if (!paperKinds.has(paper) || page().paper === paper) return;
@@ -3536,6 +3744,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     clearSelection,
     deleteSelection,
     duplicateSelection,
+    restyleSelection,
     addPage,
     deletePage,
     goToPage,

@@ -338,6 +338,18 @@ svg { display: block; flex: none; }
   margin-left: .12rem;
   padding: 0 .5rem;
 }
+.dock-palm-btn {
+  width: auto;
+  padding: 0 .48rem;
+  gap: .28rem;
+  font-size: .74rem;
+  font-weight: 600;
+}
+.dock-palm-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
 .toast {
   position: fixed;
   left: 50%;
@@ -478,20 +490,68 @@ body.drag-over #stage::after {
   transform: translateX(-50%);
   z-index: 40;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: .55rem;
-  padding: .28rem .35rem .28rem .8rem;
+  gap: .4rem;
+  max-width: calc(100vw - 1rem);
+  padding: .3rem .45rem .3rem .75rem;
   color: var(--accent);
   background: var(--surface);
   backdrop-filter: blur(14px);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow-md);
-  font-size: .84rem;
+  font-size: .82rem;
   font-weight: 600;
   white-space: nowrap;
 }
 .selection-strip .tool { width: 2rem; height: 2rem; }
+.sel-colors {
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+}
+.sel-colors .swatch,
+.sel-custom-color {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+.sel-colors .swatch::after,
+.sel-custom-color::after {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+.sel-width-group {
+  display: inline-flex;
+  align-items: center;
+  gap: .18rem;
+  padding: 0 .22rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.72);
+  height: 1.85rem;
+}
+.sel-step-btn {
+  width: 1.35rem;
+  height: 1.35rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+}
+.sel-step-btn:hover { background: var(--hover); }
+.sel-width-label {
+  min-width: 2.1rem;
+  text-align: center;
+  font-size: .74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 
 /* Floating PDF Gap Manager Bar */
 .gap-bar {
@@ -1008,7 +1068,9 @@ body.drag-over #stage::after {
   }
   .dock-note-badge { max-width: 5.5rem; padding: 0 .35rem; }
   .dock-is-btn { width: 2rem; min-width: 2rem; padding: 0; }
-  .dock-is-btn span { display: none; }
+  .dock-is-btn span,
+  .dock-palm-btn span { display: none; }
+  .dock-palm-btn { width: 2rem; min-width: 2rem; padding: 0; }
   .page-label { min-width: 2.3rem; font-size: .72rem; }
   .zoom-fit { min-width: 2.6rem; font-size: .72rem; }
   .dock-install-btn { display: none; }

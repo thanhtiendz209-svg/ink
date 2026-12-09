@@ -78,6 +78,16 @@ export async function idbDeletePdf(pdfId) {
   });
 }
 
+export async function idbListPdfIds() {
+  const db = await openStorageDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_PDFS, 'readonly');
+    const req = tx.objectStore(STORE_PDFS).getAllKeys();
+    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   const chunkSize = 0x8000;

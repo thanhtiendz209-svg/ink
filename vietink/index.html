@@ -9,12 +9,12 @@
   <meta name="apple-mobile-web-app-title" content="Ink Study">
   <meta name="description" content="Ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập trên Web, Windows và điện thoại.">
   <title>Ink Study</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=0.28.0">
-  <link rel="icon" href="./icons/favicon.ico?v=0.28.0">
-  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.28.0">
-  <link rel="stylesheet" href="./editor.css?v=0.28.0">
-  <script defer src="./install.js?v=0.28.0"></script>
-  <script type="module" src="./app.js?v=0.28.0"></script>
+  <link rel="manifest" href="./manifest.webmanifest?v=0.30.0">
+  <link rel="icon" href="./icons/favicon.ico?v=0.30.0">
+  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.30.0">
+  <link rel="stylesheet" href="./editor.css?v=0.30.0">
+  <script defer src="./install.js?v=0.30.0"></script>
+  <script type="module" src="./app.js?v=0.30.0"></script>
 </head>
 <body class="scrble">
   <nav class="ribbon" aria-label="Công cụ viết và vẽ">
@@ -98,6 +98,15 @@
 
     <div class="selection-strip" id="selection-strip" hidden>
       <span id="selection-count"></span>
+      <div class="sel-colors" id="sel-colors" role="group" aria-label="Đổi màu vùng chọn"></div>
+      <label class="swatch custom-swatch sel-custom-color" style="--ink: conic-gradient(#ef606e, #ffc652, #56c759, #3b81e0, #ae65d0, #ef606e);" title="Màu tùy chỉnh">
+        <input id="sel-color-custom" type="color" value="#1e3a8a" aria-label="Màu tùy chỉnh vùng chọn">
+      </label>
+      <div class="sel-width-group" role="group" aria-label="Đổi độ dày nét vùng chọn">
+        <button class="sel-step-btn" id="sel-width-down" type="button" title="Giảm độ dày nét">-</button>
+        <span class="sel-width-label" id="sel-width-label">2px</span>
+        <button class="sel-step-btn" id="sel-width-up" type="button" title="Tăng độ dày nét">+</button>
+      </div>
       <button class="tool icon-only" id="duplicate-selection" data-icon="duplicate" title="Nhân bản (Ctrl+D)" aria-label="Nhân bản"></button>
       <button class="tool icon-only" id="delete-selection" data-icon="trash" title="Xóa vùng đã chọn (Delete)" aria-label="Xóa vùng đã chọn"></button>
     </div>
@@ -138,6 +147,7 @@
       </div>
 
       <div class="dock-pill dock-right">
+        <button class="tool dock-palm-btn" id="palm-dock-btn" type="button" data-icon="pen" title="Chế độ chỉ viết bằng bút (chống tì tay)" aria-pressed="false" hidden><span>Chỉ bút</span></button>
         <button class="tool icon-only" id="gap-dock" type="button" data-mode="bg-stretch" data-icon="gap" title="Chèn & xóa khoảng trống PDF" aria-label="Chèn dòng" hidden></button>
         <div class="tool-group zoom">
           <button class="tool icon-only" id="zoom-out" data-icon="minus" title="Thu nhỏ trang" aria-label="Thu nhỏ trang"></button>

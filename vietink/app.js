@@ -1,4 +1,4 @@
-import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.28.0';
+import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.30.0';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -229,9 +229,14 @@ function renderState(next) {
   $('undo').disabled = !next.canUndo;
   $('redo').disabled = !next.canRedo;
   $('more-redo').disabled = !next.canRedo;
+  const hadSelection = !$('selection-strip').hidden;
   $('selection-strip').hidden = next.selectedCount === 0;
   $('selection-count').textContent = `Đã chọn ${next.selectedCount} đối tượng`;
+  if (next.selectedCount && !hadSelection) syncSelectionStripWidth?.();
   if (next.selectedCount && mode !== 'select') activate('select');
+  if (typeof next.palmRejection === 'boolean' && next.palmRejection !== palmRejection) {
+    syncPalmUi(next.palmRejection);
+  }
   const pageLabel = $('page-label');
   if (pageLabel) pageLabel.textContent = `${next.pageIndex + 1} / ${next.pageCount}`;
   const prevBtn = $('page-prev');
@@ -375,15 +380,37 @@ document.addEventListener('pointerdown', (e) => {
   }
 }, true);
 
+let palmDockShown = palmRejection;
+function syncPalmUi(enabled, revealDock = false) {
+  palmRejection = Boolean(enabled);
+  if (palmRejection || revealDock) palmDockShown = true;
+  if ($('palm-reject')) $('palm-reject').checked = palmRejection;
+  if (canvas) canvas.dataset.palm = palmRejection ? '1' : '0';
+  const dockBtn = $('palm-dock-btn');
+  if (dockBtn) {
+    dockBtn.hidden = !palmDockShown;
+    dockBtn.setAttribute('aria-pressed', palmRejection ? 'true' : 'false');
+    dockBtn.title = palmRejection
+      ? 'Đang bật Chỉ viết bằng bút (ngón tay cuộn/zoom) — bấm để tắt'
+      : 'Đang tắt Chỉ viết bằng bút — bấm để bật lại';
+  }
+}
+
 const editor = createEditor(canvas, {
   onChange: renderState,
   onEditText: openTextOverlay,
+  onPalmAutoEnabled: () => {
+    syncPalmUi(true, true);
+    savePreferences();
+    showToast('Đã phát hiện bút: tự động bật chống tì tay (ngón tay để cuộn/zoom).', 3400);
+  },
+  onHoldSnap: (shapeType) => {
+    const label = shapeType === 'circle' ? 'Hình tròn' : shapeType === 'ellipse' ? 'Hình elip' : 'Đường thẳng';
+    showToast(`Đã nắn thành ${label}`, 1600);
+  },
 });
 editor.setPalmRejection?.(palmRejection);
-if ($('palm-reject')) {
-  $('palm-reject').checked = palmRejection;
-  canvas.dataset.palm = palmRejection ? '1' : '0';
-}
+syncPalmUi(palmRejection);
 
 function activate(next) {
   if (next !== mode) eraserCursor.hidden = true;
@@ -459,7 +486,7 @@ function setColor(color) {
   savePreferences();
 }
 
-function addSwatches(container, palette) {
+function addSwatches(container, palette, onPick = setColor) {
   for (const [color, label] of palette) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -468,7 +495,7 @@ function addSwatches(container, palette) {
     button.dataset.color = color;
     button.title = label;
     button.setAttribute('aria-label', label);
-    button.onclick = () => setColor(color);
+    button.onclick = () => onPick(color);
     container.append(button);
   }
 }
@@ -868,6 +895,37 @@ if ($('print-pdf')) {
 }
 $('delete-selection').onclick = () => editor.deleteSelection();
 $('duplicate-selection').onclick = () => editor.duplicateSelection();
+const selWidthSteps = [1, 1.5, 2, 3, 4, 6, 8, 10, 14, 20];
+let selWidth = brushes[nib]?.width || 2;
+function syncSelectionStripWidth(val) {
+  if (Number.isFinite(val)) selWidth = val;
+  else selWidth = Math.round((brushes[nib]?.width || 2) * 10) / 10;
+  if ($('sel-width-label')) $('sel-width-label').textContent = `${selWidth}px`;
+}
+if ($('sel-colors')) {
+  addSwatches($('sel-colors'), colors.slice(0, 6), (color) => {
+    editor.restyleSelection?.({ color });
+  });
+}
+if ($('sel-color-custom')) {
+  $('sel-color-custom').oninput = (e) => {
+    editor.restyleSelection?.({ color: e.target.value });
+  };
+}
+if ($('sel-width-down')) {
+  $('sel-width-down').onclick = () => {
+    const prev = [...selWidthSteps].reverse().find(v => v < selWidth - 0.05) ?? selWidthSteps[0];
+    syncSelectionStripWidth(prev);
+    editor.restyleSelection?.({ width: selWidth });
+  };
+}
+if ($('sel-width-up')) {
+  $('sel-width-up').onclick = () => {
+    const next = selWidthSteps.find(v => v > selWidth + 0.05) ?? selWidthSteps.at(-1);
+    syncSelectionStripWidth(next);
+    editor.restyleSelection?.({ width: selWidth });
+  };
+}
 $('page-prev').onclick = () => editor.goToPage(state.pageIndex - 1);
 $('page-next').onclick = () => editor.goToPage(state.pageIndex + 1);
 $('page-add').onclick = () => editor.addPage(true);
@@ -1334,9 +1392,10 @@ if ($('publish-modal-ok')) $('publish-modal-ok').onclick = closePublishModal;
 window.addEventListener('ink-open-install-guide', openPublishModal);
 
 if ($('backup-export')) {
-  $('backup-export').onclick = () => {
+  $('backup-export').onclick = async () => {
+    showToast('Đang đóng gói bản sao lưu...');
     try {
-      const json = editor.exportBackup();
+      const json = await editor.exportBackup();
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1345,6 +1404,7 @@ if ($('backup-export')) {
       link.href = url;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Đã tải bản sao lưu (.json)');
     } catch (err) {
       alert(err.message || String(err));
     }
@@ -1359,7 +1419,7 @@ if ($('backup-input')) {
     if (!confirm('Khôi phục dữ liệu từ bản sao lưu này? Danh sách sổ tay hiện tại sẽ được thay thế.')) return;
     try {
       const text = await file.text();
-      editor.importBackup(text);
+      await editor.importBackup(text);
       closeDocSheet();
       alert('Đã khôi phục dữ liệu thành công.');
     } catch (err) {
@@ -1377,10 +1437,18 @@ $('toolbar-collapse').onclick = () => {
 const palm = $('palm-reject');
 if (palm) {
   palm.onchange = () => {
-    palmRejection = palm.checked;
+    syncPalmUi(palm.checked, true);
     editor.setPalmRejection?.(palmRejection);
-    canvas.dataset.palm = palmRejection ? '1' : '0';
     savePreferences();
+  };
+}
+if ($('palm-dock-btn')) {
+  $('palm-dock-btn').onclick = () => {
+    const next = !palmRejection;
+    syncPalmUi(next, true);
+    editor.setPalmRejection?.(next);
+    savePreferences();
+    showToast(next ? 'Đã bật chế độ Chỉ bút (chống tì tay)' : 'Đã tắt chế độ Chỉ bút', 2000);
   };
 }
 
