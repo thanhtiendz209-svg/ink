@@ -243,7 +243,6 @@ svg { display: block; flex: none; }
 .ribbon.toolbar-collapsed .toolbar .nav-history #toc-toggle,
 .ribbon.toolbar-collapsed .toolbar .nav-history #redo,
 .ribbon.toolbar-collapsed .toolbar .writing #quick-colors,
-.ribbon.toolbar-collapsed .toolbar .editing #select,
 .ribbon.toolbar-collapsed .toolbar .drawing #laser,
 .ribbon.toolbar-collapsed .toolbar .page-chrome #paper-options,
 .ribbon.toolbar-collapsed .toolbar .page-chrome #doc-menu {
