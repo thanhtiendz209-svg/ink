@@ -1,4 +1,4 @@
-import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.30.0';
+import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.35.0';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -59,6 +59,7 @@ const icons = {
   print: '<path d="M6 9V4h12v5M6 17H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="6"/>',
   text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
   paste: '<rect x="8" y="4" width="8" height="3" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>',
+  toc: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
 };
 
 function icon(name) {
@@ -253,6 +254,7 @@ function renderState(next) {
     saveStatus.dataset.state = next.saveError ? 'error' : next.saved ? 'saved' : 'saving';
   }
   if (next.library) renderLibraryTree(next.library);
+  if (!$('library-panel')?.hidden && drawerTab === 'toc') renderTocPanel?.();
   syncPaperPanel(next);
 
   const pdfGroup = $('doc-pdf-group');
@@ -1172,18 +1174,160 @@ function renderLibraryTree(library) {
   }
 }
 
-function openLibrary() {
+let drawerTab = 'library';
+let tocThumbObserver = null;
+
+function ensureTocThumbObserver() {
+  if (tocThumbObserver || typeof IntersectionObserver !== 'function') return tocThumbObserver;
+  tocThumbObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const cv = entry.target;
+      tocThumbObserver.unobserve(cv);
+      if (cv.dataset.rendered === '1') continue;
+      cv.dataset.rendered = '1';
+      const pageIndex = Number(cv.dataset.pageIndex);
+      const layerIdx = cv.dataset.layerIdx !== '' ? Number(cv.dataset.layerIdx) : null;
+      editor?.renderThumbnail?.(cv, { pageIndex, layerIdx });
+    }
+  }, { root: $('toc-scroll'), rootMargin: '140px' });
+  return tocThumbObserver;
+}
+
+function makeTocItem(title, meta, active, level, onClick, { thumbPageIndex = null, thumbLayerIdx = null, snippet = '' } = {}) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'toc-item';
+  if (active) btn.setAttribute('aria-current', 'page');
+  if (level > 0) btn.dataset.level = String(level);
+
+  if (thumbPageIndex !== null) {
+    const thumb = document.createElement('canvas');
+    thumb.className = 'toc-thumb';
+    thumb.width = 96;
+    thumb.height = 124;
+    thumb.dataset.pageIndex = String(thumbPageIndex);
+    thumb.dataset.layerIdx = thumbLayerIdx !== null ? String(thumbLayerIdx) : '';
+    const obs = ensureTocThumbObserver();
+    if (obs) obs.observe(thumb);
+    else editor?.renderThumbnail?.(thumb, { pageIndex: thumbPageIndex, layerIdx: thumbLayerIdx });
+    btn.append(thumb);
+  }
+
+  const info = document.createElement('div');
+  info.className = 'toc-item-info';
+  const topRow = document.createElement('div');
+  topRow.className = 'toc-item-row';
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'toc-item-title';
+  titleSpan.textContent = title;
+  const metaSpan = document.createElement('span');
+  metaSpan.className = 'toc-item-meta';
+  metaSpan.textContent = meta;
+  topRow.append(titleSpan, metaSpan);
+  info.append(topRow);
+  if (snippet) {
+    const snip = document.createElement('div');
+    snip.className = 'toc-item-snippet';
+    snip.textContent = snippet;
+    info.append(snip);
+  }
+  btn.append(info);
+  btn.onclick = onClick;
+  return btn;
+}
+
+function renderTocPanel() {
+  const toc = editor?.getTocData?.();
+  if (!toc) return;
+  if (tocThumbObserver) tocThumbObserver.disconnect();
+  const pagesHost = $('toc-pages-list');
+  const outlineSec = $('toc-outline-section');
+  const outlineHost = $('toc-outline-list');
+  const pdfSec = $('toc-pdf-section');
+  const pdfHost = $('toc-pdf-list');
+  const jumpInput = $('toc-jump-input');
+
+  if (jumpInput) {
+    const maxN = toc.pdfLayers?.length
+      ? Math.max(...toc.pdfLayers.map(l => l.pdfPage), toc.pdfLayers.length)
+      : toc.pages.length;
+    jumpInput.max = String(Math.max(1, maxN));
+  }
+
+  if (pagesHost) {
+    pagesHost.textContent = '';
+    for (const p of toc.pages) {
+      const meta = p.hasPdf
+        ? `PDF${p.pdfPageCount > 1 ? ` · ${p.pdfPageCount} tr` : ''}`
+        : (p.markCount ? `${p.markCount} nét` : 'Trống');
+      pagesHost.append(makeTocItem(`Trang ${p.number}`, meta, p.active, 0, () => {
+        editor.goToPage(p.index);
+        if (window.innerWidth <= 720) closeLibrary();
+        else renderTocPanel();
+      }, { thumbPageIndex: p.index, snippet: p.snippet }));
+    }
+  }
+
+  if (outlineSec && outlineHost) {
+    const items = toc.pdfOutline || [];
+    outlineSec.hidden = items.length === 0;
+    outlineHost.textContent = '';
+    for (const item of items) {
+      const meta = item.pageNumber ? `Tr.${item.pageNumber}` : '';
+      outlineHost.append(makeTocItem(item.title || 'Mục lục', meta, false, item.level || 0, () => {
+        if (!item.pageNumber) return;
+        const ok = editor.jumpToPageNumber?.(item.pageNumber);
+        if (!ok) {
+          showToast(`Trang PDF ${item.pageNumber} chưa được chèn vào ghi chú này`, 2400);
+          return;
+        }
+        if (window.innerWidth <= 720) closeLibrary();
+        else renderTocPanel();
+      }));
+    }
+  }
+
+  if (pdfSec && pdfHost) {
+    const layers = toc.pdfLayers || [];
+    pdfSec.hidden = layers.length === 0;
+    pdfHost.textContent = '';
+    for (const layer of layers) {
+      pdfHost.append(makeTocItem(`PDF · Trang ${layer.pdfPage}`, `#${layer.index + 1}`, layer.active, 0, () => {
+        editor.goToPdfLayer?.(layer.index);
+        if (window.innerWidth <= 720) closeLibrary();
+        else renderTocPanel();
+      }, { thumbPageIndex: toc.activePageIndex, thumbLayerIdx: layer.index, snippet: layer.snippet }));
+    }
+  }
+}
+
+function setDrawerTab(tab) {
+  drawerTab = tab === 'toc' ? 'toc' : 'library';
+  const isToc = drawerTab === 'toc';
+  if ($('drawer-title')) $('drawer-title').textContent = isToc ? 'Mục lục trang' : 'Sổ tay';
+  if ($('drawer-tab-library')) $('drawer-tab-library').setAttribute('aria-selected', isToc ? 'false' : 'true');
+  if ($('drawer-tab-toc')) $('drawer-tab-toc').setAttribute('aria-selected', isToc ? 'true' : 'false');
+  if ($('library-view')) $('library-view').hidden = isToc;
+  if ($('toc-view')) $('toc-view').hidden = !isToc;
+  const open = !$('library-panel').hidden;
+  $('library-toggle')?.setAttribute('aria-expanded', open && !isToc ? 'true' : 'false');
+  $('toc-toggle')?.setAttribute('aria-expanded', open && isToc ? 'true' : 'false');
+  if (isToc) renderTocPanel();
+}
+
+function openLibrary(tab = drawerTab) {
   closePanel();
   closeDocSheet();
   $('library-panel').hidden = false;
   $('library-panel').style.pointerEvents = 'auto';
-  $('library-toggle').setAttribute('aria-expanded', 'true');
+  setDrawerTab(tab);
   if (!$('library-backdrop')) {
     const backdrop = document.createElement('button');
     backdrop.id = 'library-backdrop';
     backdrop.className = 'library-backdrop';
     backdrop.type = 'button';
-    backdrop.setAttribute('aria-label', 'Đóng sổ tay');
+    backdrop.setAttribute('aria-label', 'Đóng bảng bên');
     backdrop.onclick = closeLibrary;
     document.body.append(backdrop);
   }
@@ -1195,15 +1339,47 @@ function openLibrary() {
 function closeLibrary() {
   $('library-panel').hidden = true;
   $('library-toggle').setAttribute('aria-expanded', 'false');
+  $('toc-toggle')?.setAttribute('aria-expanded', 'false');
   const backdrop = $('library-backdrop');
   if (backdrop) { backdrop.hidden = true; backdrop.style.pointerEvents = 'none'; }
   if ($('doc-sheet')?.hidden !== false) document.body.classList.remove('sheet-open');
 }
 
 $('library-toggle').onclick = () => {
-  if ($('library-panel').hidden) openLibrary();
+  if ($('library-panel').hidden || drawerTab !== 'library') openLibrary('library');
   else closeLibrary();
 };
+if ($('toc-toggle')) {
+  $('toc-toggle').onclick = () => {
+    if ($('library-panel').hidden || drawerTab !== 'toc') openLibrary('toc');
+    else closeLibrary();
+  };
+}
+if ($('page-label')) {
+  $('page-label').onclick = () => openLibrary('toc');
+}
+if ($('drawer-tab-library')) $('drawer-tab-library').onclick = () => setDrawerTab('library');
+if ($('drawer-tab-toc')) $('drawer-tab-toc').onclick = () => setDrawerTab('toc');
+if ($('toc-add-page')) {
+  $('toc-add-page').onclick = () => {
+    editor.addPage(true);
+    renderTocPanel();
+  };
+}
+if ($('toc-jump-form')) {
+  $('toc-jump-form').onsubmit = (e) => {
+    e.preventDefault();
+    const val = $('toc-jump-input')?.value;
+    if (!val) return;
+    const ok = editor.jumpToPageNumber?.(val);
+    if (!ok) {
+      showToast(`Không tìm thấy trang số ${val}`, 2000);
+      return;
+    }
+    if (window.innerWidth <= 720) closeLibrary();
+    else renderTocPanel();
+  };
+}
 $('library-close').onclick = closeLibrary;
 $('notebook-add').onclick = () => {
   const name = prompt('Tên sổ tay mới', 'Sổ mới');
@@ -1217,6 +1393,121 @@ $('note-add').onclick = () => {
 // PDF Page Selection Import Flow
 let pendingPdf = null;
 let pdfPickAll = false;
+let pdfPreviewObserver = null;
+let pdfThumbQueue = [];
+let pdfThumbRunning = false;
+let pdfThumbSession = 0;
+
+function formatPageRanges(nums) {
+  if (!nums.length) return '';
+  const sorted = [...new Set(nums)].sort((a, b) => a - b);
+  const parts = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+      start = prev = sorted[i];
+    }
+  }
+  parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+  return parts.join(', ');
+}
+
+function syncPdfPreviewSelection(selectedSet) {
+  const grid = $('pdf-preview-grid');
+  if (!grid) return;
+  for (const card of grid.querySelectorAll('.pdf-thumb-card')) {
+    const pageNum = Number(card.dataset.page);
+    card.setAttribute('aria-pressed', selectedSet.has(pageNum) ? 'true' : 'false');
+  }
+}
+
+async function pumpPdfThumbQueue(session) {
+  if (pdfThumbRunning) return;
+  pdfThumbRunning = true;
+  try {
+    while (pdfThumbQueue.length && pendingPdf && session === pdfThumbSession) {
+      const { pageNum, canvasEl } = pdfThumbQueue.shift();
+      if (!canvasEl.isConnected || canvasEl.dataset.rendered === '1') continue;
+      canvasEl.dataset.rendered = '1';
+      await editor.renderPdfThumb?.(pendingPdf.pdf, pageNum, canvasEl).catch(() => {});
+    }
+  } finally {
+    pdfThumbRunning = false;
+  }
+}
+
+function buildPdfPreviewGrid(pdfInfo) {
+  const grid = $('pdf-preview-grid');
+  if (!grid) return;
+  if (pdfPreviewObserver) pdfPreviewObserver.disconnect();
+  pdfThumbQueue = [];
+  pdfThumbSession++;
+  const session = pdfThumbSession;
+  grid.textContent = '';
+
+  const canObserve = typeof IntersectionObserver === 'function';
+  if (canObserve) {
+    pdfPreviewObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const card = entry.target;
+        pdfPreviewObserver.unobserve(card);
+        const cv = card.querySelector('.pdf-thumb-canvas');
+        const pageNum = Number(card.dataset.page);
+        if (cv && cv.dataset.rendered !== '1') {
+          pdfThumbQueue.push({ pageNum, canvasEl: cv });
+          pumpPdfThumbQueue(session);
+        }
+      }
+    }, { root: grid, rootMargin: '150px' });
+  }
+
+  for (let n = 1; n <= pdfInfo.numPages; n++) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'pdf-thumb-card';
+    card.dataset.page = String(n);
+    card.setAttribute('aria-pressed', 'false');
+    card.title = `Chọn / bỏ chọn trang ${n}`;
+
+    const cv = document.createElement('canvas');
+    cv.className = 'pdf-thumb-canvas';
+    cv.width = 120;
+    cv.height = 156;
+
+    const check = document.createElement('span');
+    check.className = 'pdf-thumb-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = '✓';
+
+    const lbl = document.createElement('span');
+    lbl.className = 'pdf-thumb-label';
+    lbl.textContent = `Trang ${n}`;
+
+    card.append(cv, check, lbl);
+    card.onclick = () => {
+      if (!pendingPdf) return;
+      const current = new Set(updatePdfCountPreview() || []);
+      if (current.has(n)) current.delete(n);
+      else current.add(n);
+      const formatted = formatPageRanges([...current]);
+      $('pdf-pages-input').value = formatted;
+      if (pdfPickAll) setPdfMode(false);
+      else updatePdfCountPreview();
+    };
+    grid.append(card);
+
+    if (canObserve) pdfPreviewObserver.observe(card);
+    else if (n <= 18) {
+      pdfThumbQueue.push({ pageNum: n, canvasEl: cv });
+    }
+  }
+  if (!canObserve) pumpPdfThumbQueue(session);
+}
 
 function updatePdfCountPreview() {
   if (!pendingPdf) return;
@@ -1229,6 +1520,7 @@ function updatePdfCountPreview() {
   countEl.value = `${pages.length} trang`;
   countEl.textContent = `${pages.length} trang`;
   confirmBtn.disabled = pages.length === 0;
+  syncPdfPreviewSelection(new Set(pages));
   return pages;
 }
 
@@ -1241,9 +1533,13 @@ function setPdfMode(allPages) {
 }
 
 function closePdfModal() {
+  if (pdfPreviewObserver) pdfPreviewObserver.disconnect();
+  pdfThumbQueue = [];
+  pdfThumbSession++;
   $('pdf-modal').hidden = true;
   $('pdf-progress').hidden = true;
   $('pdf-modal-confirm').disabled = false;
+  if ($('pdf-preview-grid')) $('pdf-preview-grid').textContent = '';
   pendingPdf = null;
 }
 
@@ -1271,6 +1567,7 @@ async function openPdfFileForSelection(file) {
     $('pdf-pages-input').value = info.numPages <= 15 ? `1-${info.numPages}` : `1-${defaultEnd}`;
     $('pdf-progress').hidden = true;
     $('pdf-progress-fill').style.width = '0%';
+    buildPdfPreviewGrid(info);
     setPdfMode(info.numPages <= 15);
     $('pdf-modal').hidden = false;
   } catch (err) {

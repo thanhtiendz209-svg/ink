@@ -72,10 +72,10 @@ function normalizeBg(bg) {
   if (!bg || typeof bg.src !== 'string') return null;
   const layers = Array.isArray(bg.layers)
     ? bg.layers.filter(l => l && typeof l.src === 'string').map(l => ({
-        src: l.src,
-        w: Number.isFinite(l.w) ? l.w : 0,
-        h: Number.isFinite(l.h) ? l.h : 0,
-      }))
+      src: l.src,
+      w: Number.isFinite(l.w) ? l.w : 0,
+      h: Number.isFinite(l.h) ? l.h : 0,
+    }))
     : null;
   const out = {
     src: bg.src,
@@ -138,11 +138,16 @@ function sanitizeMarks(rawMarks) {
     if (points.length === 0) return [];
     const fountain = mark.type === 'fountain' ||
       (mark.type === 'pen' && (mark.nib === 'fountain' || points.some(pt => Number.isFinite(pt.weight))));
+    const sanitizePt = pt => (Number.isFinite(pt.p)
+      ? { x: pt.x, y: pt.y, p: clamp(pt.p, 0.25, 1.6) }
+      : { x: pt.x, y: pt.y });
     const storedPoints = fountain
       ? points.map(({ x, y, weight }) => ({
-          x, y, weight: Number.isFinite(weight) ? clamp(weight, 0.1, 1) : 0.7,
-        }))
-      : shapeKinds.has(mark.type) || mark.smooth ? points : smoothPoints(points);
+        x, y, weight: Number.isFinite(weight) ? clamp(weight, 0.1, 1) : 0.7,
+      }))
+      : shapeKinds.has(mark.type) || mark.smooth
+        ? points.map(sanitizePt)
+        : smoothPoints(points.map(sanitizePt), inkLerp);
     const normalized = {
       type: fountain ? 'fountain' : mark.type,
       color: typeof mark.color === 'string' ? mark.color : '#26364c',
@@ -177,13 +182,13 @@ function normalizeNote(doc) {
   }
   const pages = Array.isArray(doc.pages) && doc.pages.length
     ? doc.pages.map(p => ({
-        paper: paperKinds.has(p?.paper) ? p.paper : 'lines',
-        paperColor: normalizeColor(p?.paperColor, defaultPaperColor),
-        lineColor: normalizeColor(p?.lineColor, defaultLineColor),
-        height: Number.isFinite(p?.height) ? Math.max(600, p.height) : 3200,
-        marks: sanitizeMarks(p?.marks),
-        bg: normalizeBg(p?.bg),
-      }))
+      paper: paperKinds.has(p?.paper) ? p.paper : 'lines',
+      paperColor: normalizeColor(p?.paperColor, defaultPaperColor),
+      lineColor: normalizeColor(p?.lineColor, defaultLineColor),
+      height: Number.isFinite(p?.height) ? Math.max(600, p.height) : 3200,
+      marks: sanitizeMarks(p?.marks),
+      bg: normalizeBg(p?.bg),
+    }))
     : [blankPage()];
   const pageIndex = clamp(Number.isFinite(doc.pageIndex) ? doc.pageIndex : 0, 0, pages.length - 1);
   return {
@@ -343,6 +348,9 @@ function inkLerp(a, b, t) {
   const point = lerp(a, b, t);
   if (a.weight !== undefined && b.weight !== undefined) {
     point.weight = a.weight + (b.weight - a.weight) * t;
+  }
+  if (a.p !== undefined && b.p !== undefined) {
+    point.p = a.p + (b.p - a.p) * t;
   }
   return point;
 }
@@ -644,7 +652,7 @@ function smoothPoints(points, interpolate = lerp) {
     points,
     (start, control, end) => {
       const deviation = distanceToSegment(control, start, end);
-      const steps = clamp(Math.ceil(Math.sqrt(deviation / 0.35)), 1, 20);
+      const steps = clamp(Math.ceil(Math.sqrt(deviation / 0.18)), 1, 28);
       for (let step = 1; step <= steps; step++) {
         const t = step / steps;
         result.push(interpolate(
@@ -695,7 +703,107 @@ function addInkDisk(path, point, radius) {
   path.closePath();
 }
 
+function hasVariableStroke(mark) {
+  return (mark.type === 'pen' || mark.type === 'pencil') &&
+    !mark.dashed &&
+    (!mark.strokeStyle || mark.strokeStyle === 'solid') &&
+    mark.pts?.some(pt => Number.isFinite(pt.p));
+}
+
+function buildRibbonPath(points, radiusAt) {
+  const path = new Path2D();
+  if (!points?.length) return path;
+  const clean = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const pt = points[i];
+    if (i === points.length - 1 || length(subtract(pt, clean.at(-1))) >= 0.08) {
+      clean.push(pt);
+    }
+  }
+  const n = clean.length;
+  if (n === 1) {
+    addInkDisk(path, clean[0], Math.max(0.25, radiusAt(clean[0])));
+    return path;
+  }
+  const rawNorm = new Array(n);
+  const rad = new Array(n);
+  let lastNorm = { x: 0, y: 1 };
+  for (let i = 0; i < n; i++) {
+    const prevPt = clean[Math.max(0, i - 1)];
+    const nextPt = clean[Math.min(n - 1, i + 1)];
+    const dx = nextPt.x - prevPt.x;
+    const dy = nextPt.y - prevPt.y;
+    const span = Math.hypot(dx, dy);
+    const nVec = span > 1e-4 ? { x: -dy / span, y: dx / span } : lastNorm;
+    lastNorm = nVec;
+    rawNorm[i] = nVec;
+    rad[i] = Math.max(0.25, radiusAt(clean[i]));
+  }
+  const left = new Array(n);
+  const right = new Array(n);
+  const norm = new Array(n);
+  for (let i = 0; i < n; i++) {
+    let nVec = rawNorm[i];
+    if (i > 0 && i < n - 1) {
+      const a = rawNorm[i - 1];
+      const b = rawNorm[i + 1];
+      if ((a.x * nVec.x + a.y * nVec.y) >= 0.35 && (b.x * nVec.x + b.y * nVec.y) >= 0.35) {
+        const sx = a.x * 0.25 + nVec.x * 0.5 + b.x * 0.25;
+        const sy = a.y * 0.25 + nVec.y * 0.5 + b.y * 0.25;
+        const sl = Math.hypot(sx, sy);
+        if (sl > 1e-4) nVec = { x: sx / sl, y: sy / sl };
+      }
+    }
+    norm[i] = nVec;
+    const r = rad[i];
+    left[i] = { x: clean[i].x + nVec.x * r, y: clean[i].y + nVec.y * r };
+    right[i] = { x: clean[i].x - nVec.x * r, y: clean[i].y - nVec.y * r };
+  }
+  path.moveTo(left[0].x, left[0].y);
+  if (n === 2) {
+    path.lineTo(left[1].x, left[1].y);
+  } else {
+    traceSmooth(left,
+      (_, c, e) => path.quadraticCurveTo(c.x, c.y, e.x, e.y),
+      (_, e) => path.lineTo(e.x, e.y));
+  }
+  const thetaEnd = Math.atan2(norm[n - 1].y, norm[n - 1].x);
+  path.arc(clean[n - 1].x, clean[n - 1].y, rad[n - 1], thetaEnd, thetaEnd - Math.PI, true);
+  if (n === 2) {
+    path.lineTo(right[0].x, right[0].y);
+  } else {
+    const revRight = right.slice().reverse();
+    traceSmooth(revRight,
+      (_, c, e) => path.quadraticCurveTo(c.x, c.y, e.x, e.y),
+      (_, e) => path.lineTo(e.x, e.y));
+  }
+  const thetaStart = Math.atan2(norm[0].y, norm[0].x);
+  path.arc(clean[0].x, clean[0].y, rad[0], thetaStart - Math.PI, thetaStart, true);
+  path.closePath();
+  return path;
+}
+
+function variableStrokePath(points, mark, fast = false) {
+  const smoothed = points.length >= 3 ? smoothPoints(points, inkLerp) : points;
+  const baseR = ruleWidth(mark) / 2;
+  return buildRibbonPath(smoothed, pt => baseR * (pt.p ?? 1));
+}
+
+function taperStrokeEnds(points) {
+  const n = points.length;
+  if (n < 4) return points;
+  const out = points.map(pt => ({ ...pt }));
+  out[0].p = clamp((out[0].p ?? 1) * 0.86, 0.62, 1.2);
+  out[1].p = clamp((out[1].p ?? 1) * 0.94, 0.68, 1.2);
+  out[n - 2].p = clamp((out[n - 2].p ?? 1) * 0.93, 0.66, 1.2);
+  out[n - 1].p = clamp((out[n - 1].p ?? 1) * 0.80, 0.58, 1.2);
+  return out;
+}
+
 function fountainPath(points, mark) {
+  if (!mark.dashed) {
+    return buildRibbonPath(points, point => mark.w * (point.weight ?? 0.7) / 2);
+  }
   const path = new Path2D();
   const radius = (point) => mark.w * (point.weight ?? 0.7) / 2;
   if (points.length === 1) {
@@ -740,15 +848,41 @@ function fountainPath(points, mark) {
   return path;
 }
 
-function fountainPressure(event, fallback = 0.72) {
-  return event.pointerType === 'pen' && event.pressure > 0
-    ? clamp(event.pressure, 0, 1)
-    : fallback;
+function fountainPressure(event, fallback = 0.72, prevPt = null, prevTime = 0, worldPt = null, camZ = 1) {
+  if (event.pointerType === 'pen' && event.pressure > 0) {
+    return clamp(event.pressure, 0.18, 1);
+  }
+  if (prevPt && worldPt && prevTime) {
+    const now = event.timeStamp || performance.now();
+    const dt = Math.max(4, Math.min(64, now - prevTime));
+    const speed = (length(subtract(worldPt, prevPt)) * camZ) / dt;
+    const target = clamp(0.86 - speed * 0.16, 0.45, 0.92);
+    return fallback * 0.68 + target * 0.32;
+  }
+  return fallback;
+}
+
+function dynamicSampleWeight(sample, world, prevPt, prevTime, toolType, camZ) {
+  const prevP = prevPt?.p ?? 1;
+  let speed = 0;
+  if (prevPt && prevTime) {
+    const dt = Math.max(4, Math.min(64, (sample.timeStamp || performance.now()) - prevTime));
+    speed = (length(subtract(world, prevPt)) * camZ) / dt;
+  }
+  const velFactor = clamp(1.06 - speed * 0.11, 0.80, 1.10);
+  let target = velFactor;
+  if (sample.pointerType === 'pen' && sample.pressure > 0 && sample.pressure <= 1) {
+    const pressureFactor = clamp(0.72 + sample.pressure * 0.48, 0.76, 1.18);
+    target = pressureFactor * 0.7 + velFactor * 0.3;
+  }
+  const minW = toolType === 'pencil' ? 0.78 : 0.80;
+  const maxW = toolType === 'pencil' ? 1.12 : 1.18;
+  return prevPt ? clamp(prevP * 0.70 + target * 0.30, minW, maxW) : clamp(target, minW, maxW);
 }
 
 function brushAlpha(type) {
   if (type === 'marker') return 0.28;
-  if (type === 'pencil') return 0.82;
+  if (type === 'pencil') return 0.84;
   return 1;
 }
 
@@ -808,15 +942,20 @@ export function paintBrushPreview(canvas, mark) {
   const amplitude = clamp((height - lineWidth) / 2 - 2, 0, 10);
   const points = Array.from({ length: 49 }, (_, index) => {
     const t = index / 48;
+    const taper = 0.78 + 0.34 * Math.sin(t * Math.PI);
     return {
       x: inset + t * (width - 2 * inset),
       y: height / 2 - amplitude * Math.sin(t * 3 * Math.PI),
+      p: taper,
     };
   });
   context.globalAlpha = brushAlpha(mark.type);
   if (mark.type === 'fountain') {
     context.fillStyle = mark.color;
     context.fill(fountainPath(fountainPoints(points), mark));
+  } else if ((mark.type === 'pen' || mark.type === 'pencil') && !mark.dashed) {
+    context.fillStyle = mark.color;
+    context.fill(variableStrokePath(points, mark, true));
   } else {
     context.beginPath();
     context.lineWidth = lineWidth;
@@ -938,9 +1077,11 @@ function makeSweep(start, end) {
   return { start, end, span, axis, normal: { x: -axis.y, y: axis.x } };
 }
 
-export function createEditor(canvas, { onChange = () => {}, onEditText = () => {}, onPalmAutoEnabled = () => {}, onHoldSnap = () => {} } = {}) {
-  const ctx = canvas.getContext('2d');
+export function createEditor(canvas, { onChange = () => { }, onEditText = () => { }, onPalmAutoEnabled = () => { }, onHoldSnap = () => { } } = {}) {
+  const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
   const stage = canvas.parentElement;
+  const liveCanvas = stage?.querySelector('#live-canvas') || null;
+  const liveCtx = liveCanvas ? liveCanvas.getContext('2d') : null;
   const initialSync = loadLibrarySync();
   let library = initialSync.lib;
   let hasLocalMutation = false;
@@ -991,16 +1132,32 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   const geometry = new WeakMap();
 
   const sceneCache = document.createElement('canvas');
-  const sceneCacheCtx = sceneCache.getContext('2d');
+  const sceneCacheCtx = sceneCache.getContext('2d', { alpha: false }) || sceneCache.getContext('2d');
   let sceneCacheValid = false;
+  let cachedCamera = { ...camera };
+  let cachePadX = 0;
+  let cachePadY = 0;
+  let mainCanvasSynced = false;
+  let sceneReflowTimer = 0;
+  let canvasBox = { left: 0, top: 0, width: 1, height: 1 };
 
-  // High-DPI PDF deep zoom caches
+  function syncCanvasBox() {
+    const box = canvas.getBoundingClientRect();
+    if (box.width >= 1 && box.height >= 1) canvasBox = box;
+    return canvasBox;
+  }
+
+  // High-DPI PDF deep zoom caches & outline cache
   const pdfDocCache = new Map();
+  const pdfOutlineCache = new Map();
   const hiResPdfCache = new Map(); // key: `${pdfId}:${layerIdx}:${mul}` -> HTMLCanvasElement
   const hiResPending = new Set();
+  const hiResQueue = [];
+  let hiResRunning = false;
 
   function invalidateScene() {
     sceneCacheValid = false;
+    mainCanvasSynced = false;
   }
 
   function page() {
@@ -1126,7 +1283,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const allKeys = await idbListPdfIds();
       for (const key of allKeys) {
         if (typeof key === 'string' && !used.has(key)) {
-          await idbDeletePdf(key).catch(() => {});
+          await idbDeletePdf(key).catch(() => { });
         }
       }
     } catch {
@@ -1228,15 +1385,21 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   }
 
   function resize() {
-    const box = canvas.getBoundingClientRect();
+    const box = syncCanvasBox();
     if (box.width < 1 || box.height < 1) return;
     width = box.width;
     height = box.height;
     pixelRatio = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(width * pixelRatio);
     canvas.height = Math.round(height * pixelRatio);
-    sceneCache.width = canvas.width;
-    sceneCache.height = canvas.height;
+    if (liveCanvas) {
+      liveCanvas.width = canvas.width;
+      liveCanvas.height = canvas.height;
+    }
+    cachePadX = Math.min(Math.round(width * 0.3), 240);
+    cachePadY = Math.min(Math.round(height * 0.55), 480);
+    sceneCache.width = Math.round((width + cachePadX * 2) * pixelRatio);
+    sceneCache.height = Math.round((height + cachePadY * 2) * pixelRatio);
     invalidateScene();
     if (placeInitialCamera) {
       camera = fittedCamera();
@@ -1255,12 +1418,12 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   }
 
   function local(event) {
-    const box = canvas.getBoundingClientRect();
+    const box = canvasBox.width >= 1 ? canvasBox : syncCanvasBox();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   }
 
   function screenFromWorld(pt) {
-    const box = canvas.getBoundingClientRect();
+    const box = canvasBox.width >= 1 ? canvasBox : syncCanvasBox();
     return {
       x: box.left + pt.x * camera.z + camera.x,
       y: box.top + pt.y * camera.z + camera.y,
@@ -1275,13 +1438,31 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     return { x: clamp(point.x, 0, paperWidth), y: Math.max(0, point.y) };
   }
 
-  function setCamera(next, notifyNow = true) {
+  function setCamera(next, notifyNow = true, fast = false) {
     camera = {
       x: clamp(next.x, -paperWidth * next.z + 36, Math.max(36, width - 36)),
       y: Math.min(44, next.y),
       z: next.z,
     };
-    invalidateScene();
+    if (fast && sceneCacheValid) {
+      mainCanvasSynced = false;
+      const zoomed = Math.abs(camera.z - cachedCamera.z) > 1e-4;
+      if (zoomed) {
+        clearTimeout(sceneReflowTimer);
+        sceneReflowTimer = setTimeout(() => {
+          sceneReflowTimer = 0;
+          if (Math.abs(camera.z - cachedCamera.z) > 1e-4) {
+            invalidateScene();
+            requestDraw();
+          }
+          notify(false);
+        }, 85);
+      }
+    } else {
+      clearTimeout(sceneReflowTimer);
+      sceneReflowTimer = 0;
+      invalidateScene();
+    }
     extendPaper();
     clearTimeout(cameraTimer);
     cameraTimer = setTimeout(persistCameraOnly, 600);
@@ -1295,10 +1476,10 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     return { x: (width - paperWidth * zoom) / 2, y: 24, z: zoom };
   }
 
-  function zoomAt(factor, point) {
+  function zoomAt(factor, point, fast = false) {
     const world = model(point);
-    const zoom = clamp(camera.z * factor, 0.22, 4);
-    setCamera({ x: point.x - world.x * zoom, y: point.y - world.y * zoom, z: zoom });
+    const zoom = clamp(camera.z * factor, 0.22, 5);
+    setCamera({ x: point.x - world.x * zoom, y: point.y - world.y * zoom, z: zoom }, !fast, fast);
   }
 
   function markGeometry(mark) {
@@ -1337,14 +1518,19 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     const bounds = rectangle(points[0], points[0]);
     const fountain = mark.type === 'fountain';
     const isShape = shapeKinds.has(mark.type);
-    const path = fountain ? fountainPath(points, mark) : new Path2D();
+    const variable = !isShape && hasVariableStroke(mark);
+    const path = fountain
+      ? fountainPath(points, mark)
+      : variable
+        ? variableStrokePath(points, mark, false)
+        : new Path2D();
     for (const point of points.slice(1)) {
       bounds.left = Math.min(bounds.left, point.x);
       bounds.right = Math.max(bounds.right, point.x);
       bounds.top = Math.min(bounds.top, point.y);
       bounds.bottom = Math.max(bounds.bottom, point.y);
     }
-    if (!fountain) {
+    if (!fountain && !variable) {
       path.moveTo(points[0].x, points[0].y);
       if (points.length === 1) {
         path.lineTo(points[0].x + 0.01, points[0].y);
@@ -1357,7 +1543,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         );
       }
     }
-    const hitPoints = (!fountain && !isShape && points.length >= 3) ? smoothPoints(points) : points;
+    const hitPoints = (!fountain && !isShape && points.length >= 3) ? smoothPoints(points, inkLerp) : points;
     result = { points: hitPoints, bounds: inflate(bounds, ruleWidth(mark) / 2), path };
     geometry.set(mark, result);
     return result;
@@ -1382,36 +1568,119 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     return doc;
   }
 
+  async function loadPdfOutline(pdfId) {
+    if (!pdfId) return [];
+    if (pdfOutlineCache.has(pdfId)) return pdfOutlineCache.get(pdfId);
+    try {
+      const doc = await getPdfDocById(pdfId);
+      if (!doc) return [];
+      const raw = await doc.getOutline().catch(() => null);
+      if (!Array.isArray(raw) || !raw.length) {
+        pdfOutlineCache.set(pdfId, []);
+        return [];
+      }
+      const items = [];
+      async function walk(list, level) {
+        for (const node of list) {
+          if (items.length >= 120) return;
+          let pageNumber = null;
+          try {
+            let dest = node.dest;
+            if (typeof dest === 'string') dest = await doc.getDestination(dest);
+            if (Array.isArray(dest) && dest[0]) {
+              const idx = await doc.getPageIndex(dest[0]);
+              if (Number.isInteger(idx)) pageNumber = idx + 1;
+            }
+          } catch {
+            // Skip unresolvable outline destination
+          }
+          if (node.title) {
+            items.push({ title: String(node.title).trim(), level, pageNumber });
+          }
+          if (Array.isArray(node.items) && node.items.length) {
+            await walk(node.items, Math.min(3, level + 1));
+          }
+        }
+      }
+      await walk(raw, 0);
+      pdfOutlineCache.set(pdfId, items);
+      notify(false);
+      return items;
+    } catch {
+      return [];
+    }
+  }
+
+  function getBestHiResCanvas(pdfId, layerIdx, targetMul) {
+    const exact = hiResPdfCache.get(`${pdfId}:${layerIdx}:${targetMul}`);
+    if (exact) return { canvas: exact, exact: true };
+    const prefix = `${pdfId}:${layerIdx}:`;
+    let best = null;
+    let bestMul = 0;
+    for (const [k, c] of hiResPdfCache.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      const m = Number(k.slice(prefix.length)) || 0;
+      if (m > bestMul) {
+        bestMul = m;
+        best = c;
+      }
+    }
+    return { canvas: best, exact: false };
+  }
+
+  function pumpHiResQueue() {
+    if (hiResRunning || !hiResQueue.length) return;
+    hiResRunning = true;
+    (async () => {
+      try {
+        while (hiResQueue.length) {
+          const job = hiResQueue.pop(); // LIFO: prioritize the most recently viewed PDF page
+          hiResPending.delete(job.key);
+          if (hiResPdfCache.has(job.key)) continue;
+          try {
+            const doc = await getPdfDocById(job.pdfId);
+            if (!doc) continue;
+            const pdfPage = await doc.getPage(job.pageNumber);
+            const unscaled = pdfPage.getViewport({ scale: 1 });
+            const pdfScale = (job.maxWidth || (paperWidth - 40)) / unscaled.width;
+            const rawViewport = pdfPage.getViewport({ scale: pdfScale * job.targetMul });
+            const cap = 3200;
+            const shrink = Math.min(1, cap / Math.max(1, rawViewport.width), cap / Math.max(1, rawViewport.height));
+            const viewport = shrink < 1
+              ? pdfPage.getViewport({ scale: pdfScale * job.targetMul * shrink })
+              : rawViewport;
+            const outCanvas = document.createElement('canvas');
+            outCanvas.width = Math.max(1, Math.floor(viewport.width));
+            outCanvas.height = Math.max(1, Math.floor(viewport.height));
+            const c = outCanvas.getContext('2d', { alpha: false });
+            await pdfPage.render({ canvasContext: c, viewport }).promise;
+            hiResPdfCache.set(job.key, outCanvas);
+            if (hiResPdfCache.size > 12) {
+              const oldest = hiResPdfCache.keys().next().value;
+              hiResPdfCache.delete(oldest);
+            }
+            invalidateScene();
+            requestDraw();
+          } catch {
+            // Keep base image on transient error
+          }
+        }
+      } finally {
+        hiResRunning = false;
+      }
+    })();
+  }
+
   function scheduleHiResLayer(pdfId, pageNumber, layerIdx, targetMul, maxWidth) {
     const key = `${pdfId}:${layerIdx}:${targetMul}`;
     if (hiResPdfCache.has(key) || hiResPending.has(key)) return;
     hiResPending.add(key);
-    (async () => {
-      try {
-        const doc = await getPdfDocById(pdfId);
-        if (!doc) return;
-        const pdfPage = await doc.getPage(pageNumber);
-        const unscaled = pdfPage.getViewport({ scale: 1 });
-        const pdfScale = (maxWidth || (paperWidth - 40)) / unscaled.width;
-        const viewport = pdfPage.getViewport({ scale: pdfScale * targetMul });
-        const outCanvas = document.createElement('canvas');
-        outCanvas.width = Math.min(4096, Math.floor(viewport.width));
-        outCanvas.height = Math.min(4096, Math.floor(viewport.height));
-        const c = outCanvas.getContext('2d', { alpha: false });
-        await pdfPage.render({ canvasContext: c, viewport }).promise;
-        hiResPdfCache.set(key, outCanvas);
-        if (hiResPdfCache.size > 14) {
-          const oldest = hiResPdfCache.keys().next().value;
-          hiResPdfCache.delete(oldest);
-        }
-        invalidateScene();
-        requestDraw();
-      } catch {
-        // Fallback silently to base image
-      } finally {
-        hiResPending.delete(key);
-      }
-    })();
+    hiResQueue.push({ key, pdfId, pageNumber, layerIdx, targetMul, maxWidth });
+    if (hiResQueue.length > 8) {
+      const dropped = hiResQueue.shift();
+      hiResPending.delete(dropped.key);
+    }
+    pumpHiResQueue();
   }
 
   function paintBackground(context, bg, view, renderScale = camera.z * pixelRatio) {
@@ -1422,14 +1691,16 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     const viewTop = view ? view.top - 40 : -Infinity;
     const viewBottom = view ? view.bottom + 40 : Infinity;
     const effScale = renderScale * scaleX;
-    const needHiRes = Boolean(bg.pdfId && effScale > 1.35);
-    const targetMul = needHiRes ? clamp(Math.ceil(effScale * 2) / 2, 2, 4) : 1.75;
+    const needHiRes = Boolean(bg.pdfId && effScale > 1.2);
+    const targetMul = !needHiRes ? 1.2 : effScale <= 2.1 ? 2 : effScale <= 3.3 ? 3 : 4.5;
 
     if (Array.isArray(bg.layers) && bg.layers.length) {
       let dest = bg.y || 0;
       let contentY = 0;
       let gapIdx = 0;
       context.save();
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
       for (let layerIdx = 0; layerIdx < bg.layers.length; layerIdx++) {
         const layer = bg.layers[layerIdx];
         const baseImg = getImage(layer.src);
@@ -1439,8 +1710,8 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         const baseReady = baseImg.complete && baseImg.naturalWidth;
         if (!baseReady) baseImg.onload = () => { invalidateScene(); requestDraw(); };
 
-        const hiKey = needHiRes ? `${bg.pdfId}:${layerIdx}:${targetMul}` : '';
-        const hiCanvas = hiKey ? hiResPdfCache.get(hiKey) : null;
+        const hiMatch = needHiRes ? getBestHiResCanvas(bg.pdfId, layerIdx, targetMul) : { canvas: null, exact: false };
+        const hiCanvas = hiMatch.canvas;
         const drawSource = hiCanvas || baseImg;
         const srcW = hiCanvas ? hiCanvas.width : baseImg.naturalWidth;
         const srcH = hiCanvas ? hiCanvas.height : baseImg.naturalHeight;
@@ -1483,7 +1754,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
           }
           dest += slice;
         }
-        if (needHiRes && !hiCanvas && layerVisible) {
+        if (needHiRes && !hiMatch.exact && layerVisible) {
           const pdfPageNum = bg.pdfPages?.[layerIdx] ?? (layerIdx + 1);
           scheduleHiResLayer(bg.pdfId, pdfPageNum, layerIdx, targetMul, layer.w);
         }
@@ -1503,6 +1774,8 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     let src = 0;
     let dest = bg.y || 0;
     context.save();
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
     for (const gap of gaps) {
       const cut = clamp(gap.at, 0, fullH);
       if (cut > src + 0.5) {
@@ -1585,7 +1858,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     const end = Math.min(pg.height, view.bottom + step);
     context.fillStyle = lineColor;
     context.strokeStyle = lineColor;
-    context.lineWidth = 0.9;
+    context.lineWidth = Math.max(0.9, 0.85 / Math.max(0.25, renderScale));
     context.beginPath();
     if (pg.paper === 'grid') {
       for (let x = 0; x <= paperWidth; x += step) {
@@ -1604,7 +1877,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const isDefault = paperColor.toLowerCase() === defaultPaperColor && lineColor.toLowerCase() === defaultLineColor;
       context.save();
       context.strokeStyle = isDefault ? '#edd5de' : (isDarkColor(paperColor) ? '#e07a8b66' : '#d96b7e77');
-      context.lineWidth = 1.1;
+      context.lineWidth = Math.max(1.1, 1.0 / Math.max(0.25, renderScale));
       context.beginPath();
       context.moveTo(88, start);
       context.lineTo(88, end);
@@ -1612,13 +1885,33 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       context.restore();
     }
     if (pg.paper === 'dots') {
-      for (let y = start; y <= end; y += step) {
-        for (let x = 0; x <= paperWidth; x += step) {
-          context.moveTo(x + 1.25, y);
-          context.arc(x, y, 1.25, 0, 2 * Math.PI);
-        }
+      const dotR = Math.max(1.25, 0.85 / Math.max(0.3, renderScale));
+      const tileScale = clamp(Math.ceil(renderScale), 1, 4);
+      const tilePx = step * tileScale;
+      const key = `${lineColor}:${tileScale}:${dotR.toFixed(2)}`;
+      if (!paintPageSurface.dotTile || paintPageSurface.dotKey !== key) {
+        const tile = document.createElement('canvas');
+        tile.width = tilePx;
+        tile.height = tilePx;
+        const tc = tile.getContext('2d');
+        tc.scale(tileScale, tileScale);
+        tc.fillStyle = lineColor;
+        tc.beginPath();
+        tc.arc(step / 2, step / 2, dotR, 0, 2 * Math.PI);
+        tc.fill();
+        paintPageSurface.dotTile = tile;
+        paintPageSurface.dotKey = key;
       }
-      context.fill();
+      const pat = context.createPattern(paintPageSurface.dotTile, 'repeat');
+      if (pat) {
+        context.save();
+        if (pat.setTransform) {
+          pat.setTransform(new DOMMatrix().translate(-step / 2, -step / 2).scale(1 / tileScale));
+        }
+        context.fillStyle = pat;
+        context.fillRect(0, start, paperWidth, Math.max(0, end - start));
+        context.restore();
+      }
     }
   }
 
@@ -1638,7 +1931,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     for (let i = 1; i < poly.length; i++) context.lineTo(poly[i].x, poly[i].y);
   }
 
-  function paintMark(context, mark, { live = false, opacity = 1 } = {}) {
+  function paintMark(context, mark, { live = false, opacity = 1, predicted = null } = {}) {
     if (mark === editingTextMark) return;
     context.save();
     if (mark.type === 'image') {
@@ -1684,10 +1977,19 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       context.restore();
       return;
     }
-    const points = mark.pts;
+    const points = predicted?.length ? [...mark.pts, ...predicted] : mark.pts;
     if (mark.type === 'fountain') {
       context.fillStyle = mark.color;
+      context.globalAlpha = opacity;
       context.fill(live ? fountainPath(fountainPoints(points, true), mark) : markGeometry(mark).path);
+      context.restore();
+      return;
+    }
+    const isShape = shapeKinds.has(mark.type);
+    if (!isShape && hasVariableStroke(mark)) {
+      context.fillStyle = mark.color;
+      context.globalAlpha = opacity * brushAlpha(mark.type);
+      context.fill(live ? variableStrokePath(points, mark, true) : markGeometry(mark).path);
       context.restore();
       return;
     }
@@ -1706,7 +2008,6 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       context.lineCap = 'round';
       context.lineDashOffset = mark.phase || 0;
     }
-    const isShape = shapeKinds.has(mark.type);
     if (isShape && mark.rot) {
       const c = shapeCenter(mark);
       context.translate(c.x, c.y);
@@ -1931,13 +2232,13 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     // 8 resize handles
     const points = [
       { dir: 'nw', x: x1, y: y1, cursor: 'nwse-resize' },
-      { dir: 'n',  x: xm, y: y1, cursor: 'ns-resize' },
+      { dir: 'n', x: xm, y: y1, cursor: 'ns-resize' },
       { dir: 'ne', x: x2, y: y1, cursor: 'nesw-resize' },
-      { dir: 'e',  x: x2, y: ym, cursor: 'ew-resize' },
+      { dir: 'e', x: x2, y: ym, cursor: 'ew-resize' },
       { dir: 'se', x: x2, y: y2, cursor: 'nwse-resize' },
-      { dir: 's',  x: xm, y: y2, cursor: 'ns-resize' },
+      { dir: 's', x: xm, y: y2, cursor: 'ns-resize' },
       { dir: 'sw', x: x1, y: y2, cursor: 'nesw-resize' },
-      { dir: 'w',  x: x1, y: ym, cursor: 'ew-resize' },
+      { dir: 'w', x: x1, y: ym, cursor: 'ew-resize' },
     ];
     for (const h of points) {
       context.beginPath();
@@ -1970,13 +2271,15 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     context.restore();
   }
 
-  function renderStaticSceneTo(targetCtx, view) {
+  function renderStaticSceneTo(targetCtx, cacheView) {
     const pg = page();
+    const cacheW = width + cachePadX * 2;
+    const cacheH = height + cachePadY * 2;
     targetCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     targetCtx.fillStyle = '#e8edf2';
-    targetCtx.fillRect(0, 0, width, height);
+    targetCtx.fillRect(0, 0, cacheW, cacheH);
     targetCtx.save();
-    targetCtx.translate(camera.x, camera.y);
+    targetCtx.translate(camera.x + cachePadX, camera.y + cachePadY);
     targetCtx.scale(camera.z, camera.z);
     targetCtx.strokeStyle = '#d3dce6';
     targetCtx.lineWidth = 1 / camera.z;
@@ -1984,9 +2287,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     targetCtx.beginPath();
     targetCtx.rect(0, 0, paperWidth, pg.height);
     targetCtx.clip();
-    paintPageSurface(targetCtx, pg, view);
+    paintPageSurface(targetCtx, pg, cacheView);
     for (const mark of pg.marks) {
-      if (overlaps(markGeometry(mark).bounds, view)) paintMark(targetCtx, mark);
+      if (overlaps(markGeometry(mark).bounds, cacheView)) paintMark(targetCtx, mark);
     }
     targetCtx.restore();
   }
@@ -2013,24 +2316,71 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     );
 
     if (!dynamicCommitted) {
-      if (!sceneCacheValid) {
-        renderStaticSceneTo(sceneCacheCtx, view);
-        sceneCacheValid = true;
+      let scaleRel = camera.z / cachedCamera.z;
+      let covLeft = camera.x - (cachedCamera.x + cachePadX) * scaleRel;
+      let covTop = camera.y - (cachedCamera.y + cachePadY) * scaleRel;
+      let covW = (width + cachePadX * 2) * scaleRel;
+      let covH = (height + cachePadY * 2) * scaleRel;
+      const canFastBlit = sceneCacheValid &&
+        scaleRel >= 0.55 && scaleRel <= 1.85 &&
+        covLeft <= 0 && covTop <= 0 &&
+        covLeft + covW >= width && covTop + covH >= height;
+      if (!canFastBlit && sceneCacheValid) {
+        sceneCacheValid = false;
+        mainCanvasSynced = false;
       }
-      context.setTransform(1, 0, 0, 1, 0, 0);
-      context.drawImage(sceneCache, 0, 0);
-      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      if (!sceneCacheValid) {
+        const cacheView = rectangle(
+          { x: (-cachePadX - camera.x) / camera.z, y: (-cachePadY - camera.y) / camera.z },
+          { x: (width + cachePadX - camera.x) / camera.z, y: (height + cachePadY - camera.y) / camera.z },
+        );
+        renderStaticSceneTo(sceneCacheCtx, cacheView);
+        cachedCamera = { ...camera };
+        sceneCacheValid = true;
+        mainCanvasSynced = false;
+        scaleRel = 1;
+        covLeft = -cachePadX;
+        covTop = -cachePadY;
+        covW = width + cachePadX * 2;
+        covH = height + cachePadY * 2;
+      }
+      if (!liveCtx || !mainCanvasSynced) {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.imageSmoothingEnabled = scaleRel !== 1;
+        context.imageSmoothingQuality = 'medium';
+        if (scaleRel === 1) {
+          const sx = clamp(Math.round(-covLeft * pixelRatio), 0, Math.max(0, sceneCache.width - canvas.width));
+          const sy = clamp(Math.round(-covTop * pixelRatio), 0, Math.max(0, sceneCache.height - canvas.height));
+          context.drawImage(
+            sceneCache,
+            sx,
+            sy,
+            canvas.width,
+            canvas.height,
+            0,
+            0,
+            canvas.width,
+            canvas.height,
+          );
+        } else {
+          context.drawImage(
+            sceneCache,
+            covLeft * pixelRatio,
+            covTop * pixelRatio,
+            covW * pixelRatio,
+            covH * pixelRatio,
+          );
+        }
+        mainCanvasSynced = Boolean(liveCtx);
+      }
     } else {
+      mainCanvasSynced = false;
       context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       context.fillStyle = '#e8edf2';
       context.fillRect(0, 0, width, height);
-    }
-
-    context.save();
-    context.translate(camera.x, camera.y);
-    context.scale(camera.z, camera.z);
-
-    if (dynamicCommitted) {
+      context.save();
+      context.translate(camera.x, camera.y);
+      context.scale(camera.z, camera.z);
       const pg = page();
       context.strokeStyle = '#d3dce6';
       context.lineWidth = 1 / camera.z;
@@ -2053,42 +2403,59 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
           paintMark(context, mark);
         }
       }
-    } else {
-      context.beginPath();
-      context.rect(0, 0, paperWidth, page().height);
-      context.clip();
+      context.restore();
     }
 
-    if (overlays && gesture?.kind === 'draw') paintMark(context, gesture.mark, { live: true });
-    if (overlays && gesture?.kind === 'text-box') {
-      const box = rectangle(gesture.start, gesture.end);
-      selectionOutline(context, box, { x: 0, y: 0 }, true);
-    }
-    if (overlays && lasers.length) {
-      for (const lm of lasers) paintMark(context, lm, { live: true });
+    if (liveCtx) {
+      liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+      liveCtx.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
     }
 
     gapControls = [];
     transformHandles = [];
     if (overlays) {
+      const overlayCtx = liveCtx || context;
+      overlayCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      overlayCtx.save();
+      overlayCtx.translate(camera.x, camera.y);
+      overlayCtx.scale(camera.z, camera.z);
+
+      if (gesture?.kind === 'draw' || lasers.length) {
+        overlayCtx.save();
+        overlayCtx.beginPath();
+        overlayCtx.rect(0, 0, paperWidth, page().height);
+        overlayCtx.clip();
+        if (gesture?.kind === 'draw') {
+          paintMark(overlayCtx, gesture.mark, { live: true, predicted: gesture.predictedPts });
+        }
+        if (lasers.length) {
+          for (const lm of lasers) paintMark(overlayCtx, lm, { live: true });
+        }
+        overlayCtx.restore();
+      }
+      if (gesture?.kind === 'text-box') {
+        const box = rectangle(gesture.start, gesture.end);
+        selectionOutline(overlayCtx, box, { x: 0, y: 0 }, true);
+      }
+
       const moveOffset = gesture?.kind === 'move' ? gesture.delta : { x: 0, y: 0 };
       const bounds = selectionBounds();
       if (bounds) {
         const inflated = inflate(bounds, 6 / camera.z);
-        selectionOutline(context, inflated, moveOffset, false);
+        selectionOutline(overlayCtx, inflated, moveOffset, false);
         if (gesture?.kind !== 'move') {
-          drawSelectionHandles(context, inflated, moveOffset);
+          drawSelectionHandles(overlayCtx, inflated, moveOffset);
         }
       }
       if (gesture?.kind === 'marquee') {
-        selectionOutline(context, rectangle(gesture.start, gesture.end), { x: 0, y: 0 }, true);
+        selectionOutline(overlayCtx, rectangle(gesture.start, gesture.end), { x: 0, y: 0 }, true);
       }
 
       if (tool === 'bg-stretch' && page().bg) {
         const bg = page().bg;
         const activeGaps = sortedGaps(bg);
-        context.save();
-        context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        overlayCtx.save();
+        overlayCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
         const paperLeft = clamp(camera.x, 8, Math.max(8, width - 160));
         const paperRight = clamp(camera.x + paperWidth * camera.z, paperLeft + 140, width - 8);
 
@@ -2101,45 +2468,45 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
           if (screenY1 < -40 || screenY0 > height + 40) return;
 
           const isActive = gesture?.kind === 'bg-stretch' && Math.abs(gap.at - gesture.cut) <= 6;
-          context.fillStyle = isActive ? 'rgba(245, 158, 11, 0.20)' : 'rgba(13, 148, 136, 0.12)';
-          context.fillRect(paperLeft, screenY0, paperRight - paperLeft, bandH);
+          overlayCtx.fillStyle = isActive ? 'rgba(245, 158, 11, 0.20)' : 'rgba(13, 148, 136, 0.12)';
+          overlayCtx.fillRect(paperLeft, screenY0, paperRight - paperLeft, bandH);
 
-          context.strokeStyle = isActive ? '#d97706' : '#0f766e';
-          context.lineWidth = isActive ? 2.5 : 1.75;
-          context.setLineDash([]);
-          context.beginPath();
-          context.moveTo(paperLeft, screenY0);
-          context.lineTo(paperRight, screenY0);
-          context.stroke();
+          overlayCtx.strokeStyle = isActive ? '#d97706' : '#0f766e';
+          overlayCtx.lineWidth = isActive ? 2.5 : 1.75;
+          overlayCtx.setLineDash([]);
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(paperLeft, screenY0);
+          overlayCtx.lineTo(paperRight, screenY0);
+          overlayCtx.stroke();
 
-          context.setLineDash([5, 4]);
-          context.beginPath();
-          context.moveTo(paperLeft, screenY0 + bandH);
-          context.lineTo(paperRight, screenY0 + bandH);
-          context.stroke();
-          context.setLineDash([]);
+          overlayCtx.setLineDash([5, 4]);
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(paperLeft, screenY0 + bandH);
+          overlayCtx.lineTo(paperRight, screenY0 + bandH);
+          overlayCtx.stroke();
+          overlayCtx.setLineDash([]);
 
           const pillY = screenY0 + Math.min(bandH / 2, 22);
           const labelW = 104;
           const labelX = (paperLeft + paperRight) / 2 - labelW / 2;
-          drawRoundedRect(context, labelX, pillY - 12, labelW, 24, 12);
-          context.fillStyle = isActive ? '#d97706' : '#0f766e';
-          context.fill();
-          context.fillStyle = '#fff';
-          context.font = '600 11px "Segoe UI", system-ui, sans-serif';
-          context.textAlign = 'center';
-          context.textBaseline = 'middle';
-          context.fillText(`↕ Khoảng #${index + 1}`, (paperLeft + paperRight) / 2, pillY);
+          drawRoundedRect(overlayCtx, labelX, pillY - 12, labelW, 24, 12);
+          overlayCtx.fillStyle = isActive ? '#d97706' : '#0f766e';
+          overlayCtx.fill();
+          overlayCtx.fillStyle = '#fff';
+          overlayCtx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+          overlayCtx.textAlign = 'center';
+          overlayCtx.textBaseline = 'middle';
+          overlayCtx.fillText(`↕ Khoảng #${index + 1}`, (paperLeft + paperRight) / 2, pillY);
 
           const delW = 68;
           const delH = 24;
           const delX = paperRight - delW - 8;
           const delY = pillY - delH / 2;
-          drawRoundedRect(context, delX, delY, delW, delH, 12);
-          context.fillStyle = '#dc2626';
-          context.fill();
-          context.fillStyle = '#fff';
-          context.fillText('✕ Xóa', delX + delW / 2, pillY);
+          drawRoundedRect(overlayCtx, delX, delY, delW, delH, 12);
+          overlayCtx.fillStyle = '#dc2626';
+          overlayCtx.fill();
+          overlayCtx.fillStyle = '#fff';
+          overlayCtx.fillText('✕ Xóa', delX + delW / 2, pillY);
 
           gapControls.push({
             index,
@@ -2150,10 +2517,10 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
           });
         });
 
-        context.restore();
+        overlayCtx.restore();
       }
+      overlayCtx.restore();
     }
-    context.restore();
   }
 
   function eraseAcross(marks, start, end) {
@@ -2171,7 +2538,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const inkRadius = ruleWidth(mark) / 2;
       if (points.length === 1) {
         if (distanceToSegment(points[0], start, end) >
-            eraserRadius + inkRadius * (points[0].weight ?? 1)) return [mark];
+          eraserRadius + inkRadius * (points[0].weight ?? points[0].p ?? 1)) return [mark];
         erased = true;
         return [];
       }
@@ -2197,7 +2564,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         const b = points[index];
         const delta = subtract(b, a);
         const segmentLength = length(delta);
-        const radius = inkRadius * Math.max(a.weight ?? 1, b.weight ?? 1);
+        const radius = inkRadius * Math.max(a.weight ?? a.p ?? 1, b.weight ?? b.p ?? 1);
         const cut = overlaps(inflate(rectangle(a, b), radius), region)
           ? segmentRangeInSweep(a, delta, sweep, eraserRadius + radius)
           : null;
@@ -2260,14 +2627,14 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       if (pointerGroup.size < 2) return;
       const [first, second] = [...pointerGroup.values()].map(pointer => pointer.point);
       const center = lerp(first, second, 0.5);
-      const zoom = clamp(pinch.camera.z * length(subtract(first, second)) / pinch.span, 0.22, 4);
-      setCamera({ x: center.x - pinch.anchor.x * zoom, y: center.y - pinch.anchor.y * zoom, z: zoom }, false);
+      const zoom = clamp(pinch.camera.z * length(subtract(first, second)) / pinch.span, 0.22, 5);
+      setCamera({ x: center.x - pinch.anchor.x * zoom, y: center.y - pinch.anchor.y * zoom, z: zoom }, false, true);
       return;
     }
     if (!gesture || gesture.pointer !== event.pointerId) return;
     if (gesture.kind === 'pan') {
       const delta = subtract(point, gesture.start);
-      setCamera({ ...gesture.camera, x: gesture.camera.x + delta.x, y: gesture.camera.y + delta.y }, false);
+      setCamera({ ...gesture.camera, x: gesture.camera.x + delta.x, y: gesture.camera.y + delta.y }, false, true);
       return;
     }
     if (gesture.kind === 'bg-pan' || gesture.kind === 'bg-stretch') {
@@ -2364,13 +2731,37 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         } else {
           const prev = mark.pts.at(-1);
           const dist = length(subtract(world, prev));
-          if (dist >= 0.7 / camera.z) {
-            // Adaptive EMA stabilization: reduces jitter when writing slowly, tracks tip closely when moving fast
-            const blend = clamp(dist / (5.5 / camera.z), 0.42, 0.94);
-            const stabilized = lerp(prev, world, blend);
-            if (mark.type === 'fountain') {
-              stabilized.pressure = fountainPressure(sample, prev.pressure);
+          const minStep = mark.pts.length < 2 ? 0.8 / camera.z : 1.3 / camera.z;
+          if (dist >= minStep) {
+            let stabilized;
+            if (mark.pts.length < 2) {
+              stabilized = { x: world.x, y: world.y };
+            } else {
+              const prev2 = mark.pts.at(-2);
+              const d1 = subtract(prev, prev2);
+              const d2 = subtract(world, prev);
+              const l1 = length(d1);
+              let cornerSharpness = 0;
+              const minCornerSeg = 3.5 / camera.z;
+              if (l1 >= minCornerSeg && dist >= minCornerSeg) {
+                const cosAngle = (d1.x * d2.x + d1.y * d2.y) / (l1 * dist);
+                if (cosAngle < 0.35) cornerSharpness = clamp((0.35 - cosAngle) / 1.35, 0, 1);
+              }
+              const baseBlend = clamp(dist / (5.5 / camera.z), 0.42, 0.88);
+              const blend = Math.max(baseBlend, 0.42 + cornerSharpness * 0.46);
+              stabilized = lerp(prev, world, blend);
             }
+            const sampleTime = sample.timeStamp || performance.now();
+            if (mark.type === 'fountain') {
+              stabilized.pressure = fountainPressure(
+                sample, prev.pressure, prev, gesture.lastSampleTime, world, camera.z,
+              );
+            } else if ((mark.type === 'pen' || mark.type === 'pencil') && !mark.dashed) {
+              stabilized.p = dynamicSampleWeight(
+                sample, world, prev, gesture.lastSampleTime, mark.type, camera.z,
+              );
+            }
+            gesture.lastSampleTime = sampleTime;
             mark.pts.push(stabilized);
           }
           if (gesture.kind === 'draw' && (mark.type === 'pen' || mark.type === 'fountain' || mark.type === 'pencil')) {
@@ -2419,7 +2810,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
 
     // 2. Check closed circle / ellipse
     if (pts.length >= 8 && w >= 20 / camera.z && h >= 20 / camera.z &&
-        length(subtract(end, start)) <= Math.max(30 / camera.z, diag * 0.30)) {
+      length(subtract(end, start)) <= Math.max(30 / camera.z, diag * 0.30)) {
       const cx = (left + right) / 2;
       const cy = (top + bottom) / 2;
       const rx = Math.max(1, w / 2);
@@ -2569,6 +2960,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     if (pointerGroup.size && !(event.pointerType === 'touch' &&
       [...pointerGroup.values()].every(pointer => pointer.type === 'touch'))) return;
     event.preventDefault();
+    syncCanvasBox();
     const point = local(event);
     try {
       canvas.setPointerCapture(event.pointerId);
@@ -2715,14 +3107,24 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         mark.dashed = mark.strokeStyle === 'dashed';
         if (brush.shapeFill) mark.fill = brush.shapeFill;
       }
-      if (tool === 'fountain') start.pressure = fountainPressure(event);
+      if (tool === 'fountain') {
+        start.pressure = fountainPressure(event);
+      } else if ((tool === 'pen' || tool === 'pencil') && !mark.dashed) {
+        start.p = dynamicSampleWeight(event, start, null, 0, tool, camera.z);
+      }
       if (tool === 'laser') {
         activeLaser = mark;
         lasers.push(mark);
-        gesture = { ...base, kind: 'laser' };
+        gesture = { ...base, kind: 'laser', lastSampleTime: event.timeStamp || performance.now() };
       } else {
         if (shapeKinds.has(tool)) mark.pts.push(start);
-        gesture = { ...base, kind: 'draw', mark };
+        gesture = {
+          ...base,
+          kind: 'draw',
+          mark,
+          lastSampleTime: event.timeStamp || performance.now(),
+          predictedPts: [],
+        };
         if (tool === 'pen' || tool === 'fountain' || tool === 'pencil') {
           scheduleHoldSnap(start);
         }
@@ -2737,7 +3139,14 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     pointerGroup.delete(event.pointerId);
     if (pinch) {
       if (pointerGroup.size >= 2) startPinch();
-      else if (!pointerGroup.size) pinch = null;
+      else if (!pointerGroup.size) {
+        pinch = null;
+        if (sceneReflowTimer) {
+          clearTimeout(sceneReflowTimer);
+          sceneReflowTimer = 0;
+          invalidateScene();
+        }
+      }
       notify(false);
       requestDraw();
       return;
@@ -2745,8 +3154,14 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     if (!gesture || gesture.pointer !== event.pointerId) return;
     clearHoldSnap();
     const finished = gesture;
+    finished.predictedPts = [];
     gesture = null;
     if (finished.kind === 'pan') {
+      if (sceneReflowTimer) {
+        clearTimeout(sceneReflowTimer);
+        sceneReflowTimer = 0;
+        invalidateScene();
+      }
       notify(false);
       requestDraw();
       return;
@@ -2817,7 +3232,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const shape = shapeKinds.has(mark.type);
       if (!shape || length(subtract(mark.pts[0], mark.pts.at(-1))) > 1 / camera.z) {
         const pts = shape ? mark.pts
-          : mark.type === 'fountain' ? fountainPoints(mark.pts, false) : mark.pts;
+          : mark.type === 'fountain'
+            ? fountainPoints(mark.pts, false)
+            : hasVariableStroke(mark) ? taperStrokeEnds(mark.pts) : mark.pts;
         const complete = { ...mark, pts, smooth: true };
         commit(withPage(p => ({
           ...p,
@@ -2850,9 +3267,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
         const result = (mark.type === 'image' || mark.type === 'text')
           ? { ...mark, x: mark.x + finished.delta.x, y: mark.y + finished.delta.y }
           : {
-              ...mark,
-              pts: mark.pts.map(point => ({ ...point, ...add(point, finished.delta) })),
-            };
+            ...mark,
+            pts: mark.pts.map(point => ({ ...point, ...add(point, finished.delta) })),
+          };
         moved.add(result);
         return result;
       });
@@ -2900,9 +3317,9 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       const clone = (mark.type === 'image' || mark.type === 'text')
         ? { ...mark, x: mark.x + offset.x, y: mark.y + offset.y }
         : {
-            ...mark,
-            pts: mark.pts.map(point => ({ ...point, ...add(point, offset) })),
-          };
+          ...mark,
+          pts: mark.pts.map(point => ({ ...point, ...add(point, offset) })),
+        };
       clones.push(clone);
       return mark;
     });
@@ -3146,26 +3563,31 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     return new Blob(chunks, { type: 'application/pdf' });
   }
 
-  async function collectExportSlides(outScale = 1.6, jpegQuality = 0.9) {
+  async function collectExportSlides(outScale = 1.6, jpegQuality = 0.9, { needBytes = true, needDataUrl = false } = {}) {
     const a4SliceH = Math.round(paperWidth * 1.4142);
     const slides = [];
+    async function encodeSlice(outCanvas) {
+      const slide = { width: outCanvas.width, height: outCanvas.height };
+      if (needBytes) {
+        const blob = await new Promise(resolve => outCanvas.toBlob(resolve, 'image/jpeg', jpegQuality));
+        slide.bytes = new Uint8Array(await blob.arrayBuffer());
+      }
+      if (needDataUrl) {
+        slide.dataUrl = outCanvas.toDataURL('image/jpeg', jpegQuality);
+      }
+      return slide;
+    }
     for (let i = 0; i < note.pages.length; i++) {
       const p = note.pages[i];
-      await warmPdfForExport(p, outScale).catch(() => {});
+      await warmPdfForExport(p, outScale).catch(() => { });
       const usedH = pageUsedHeight(p);
       if (usedH <= a4SliceH + 80) {
-        const outCanvas = renderPageSliceToCanvas(i, 0, usedH, outScale);
-        const blob = await new Promise(resolve => outCanvas.toBlob(resolve, 'image/jpeg', jpegQuality));
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        slides.push({ bytes, width: outCanvas.width, height: outCanvas.height, dataUrl: outCanvas.toDataURL('image/jpeg', jpegQuality) });
+        slides.push(await encodeSlice(renderPageSliceToCanvas(i, 0, usedH, outScale)));
       } else {
         for (let top = 0; top < usedH; top += a4SliceH) {
           const h = Math.min(a4SliceH, usedH - top);
           if (h < 24) break;
-          const outCanvas = renderPageSliceToCanvas(i, top, h, outScale);
-          const blob = await new Promise(resolve => outCanvas.toBlob(resolve, 'image/jpeg', jpegQuality));
-          const bytes = new Uint8Array(await blob.arrayBuffer());
-          slides.push({ bytes, width: outCanvas.width, height: outCanvas.height, dataUrl: outCanvas.toDataURL('image/jpeg', jpegQuality) });
+          slides.push(await encodeSlice(renderPageSliceToCanvas(i, top, h, outScale)));
         }
       }
     }
@@ -3175,7 +3597,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   async function exportPng() {
     const p = page();
     const outScale = Math.min(2, (pixelRatio || 1) * 1.5);
-    await warmPdfForExport(p, outScale).catch(() => {});
+    await warmPdfForExport(p, outScale).catch(() => { });
     const out = renderPageSliceToCanvas(note.pageIndex, 0, pageUsedHeight(p), outScale);
     const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('Không thể tạo ảnh PNG.');
@@ -3189,7 +3611,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   }
 
   async function exportPdf() {
-    const slides = await collectExportSlides(1.8, 0.9);
+    const slides = await collectExportSlides(1.8, 0.9, { needBytes: true, needDataUrl: false });
     const pdfBlob = buildPdfBlob(slides);
     const url = URL.createObjectURL(pdfBlob);
     const link = document.createElement('a');
@@ -3201,7 +3623,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   }
 
   async function printPdf() {
-    const slides = await collectExportSlides(1.5, 0.92);
+    const slides = await collectExportSlides(1.5, 0.92, { needBytes: false, needDataUrl: true });
     const printWin = window.open('', '_blank');
     if (!printWin) throw new Error('Trình duyệt chặn cửa sổ in. Hãy cho phép popup để in.');
     const body = slides.map(s =>
@@ -3250,13 +3672,15 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     if (gesture && gesture.kind !== 'pan') return;
+    syncCanvasBox();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
     if (event.ctrlKey || event.metaKey) {
-      zoomAt(Math.exp(-event.deltaY * unit * 0.002), local(event));
+      zoomAt(Math.exp(-event.deltaY * unit * 0.002), local(event), true);
     } else {
-      setCamera({ ...camera, x: camera.x - event.deltaX * unit, y: camera.y - event.deltaY * unit }, false);
+      setCamera({ ...camera, x: camera.x - event.deltaX * unit, y: camera.y - event.deltaY * unit }, false, true);
     }
   }, { passive: false });
+  window.addEventListener('scroll', syncCanvasBox, { passive: true });
   window.addEventListener('keydown', spaceDown);
   window.addEventListener('keyup', event => {
     if (event.code === 'Space') spaceHeld = false;
@@ -3285,14 +3709,14 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     const pdfPage = await pdf.getPage(pageNumber);
     const unscaled = pdfPage.getViewport({ scale: 1 });
     const pdfScale = maxWidth / unscaled.width;
-    const viewport = pdfPage.getViewport({ scale: pdfScale * 1.75 });
+    const viewport = pdfPage.getViewport({ scale: pdfScale * 1.2 });
     const outCanvas = document.createElement('canvas');
     outCanvas.width = Math.floor(viewport.width);
     outCanvas.height = Math.floor(viewport.height);
     const c = outCanvas.getContext('2d', { alpha: false });
     await pdfPage.render({ canvasContext: c, viewport }).promise;
     return {
-      src: outCanvas.toDataURL('image/jpeg', 0.82),
+      src: outCanvas.toDataURL('image/jpeg', 0.76),
       w: maxWidth,
       h: unscaled.height * pdfScale,
     };
@@ -3327,6 +3751,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
       layers.push({ src: rendered.src, w: rendered.w, h: rendered.h });
       pageW = rendered.w;
       totalH += rendered.h;
+      if (idx % 2 === 1) await new Promise(r => setTimeout(r, 0));
     }
     if (!layers.length) throw new Error('Không có trang PDF nào được chọn.');
 
@@ -3334,7 +3759,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     if (buffer) {
       pdfId = uid('pdf');
       pdfDocCache.set(pdfId, pdf);
-      await idbSavePdf(pdfId, buffer).catch(() => {});
+      await idbSavePdf(pdfId, buffer).catch(() => { });
     }
 
     const margin = 20;
@@ -3566,7 +3991,7 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     for (const [oldId, b64] of Object.entries(pdfBlobs)) {
       if (typeof b64 === 'string' && b64) {
         const newId = uid('pdf');
-        await idbSavePdf(newId, base64ToArrayBuffer(b64)).catch(() => {});
+        await idbSavePdf(newId, base64ToArrayBuffer(b64)).catch(() => { });
         idMap.set(oldId, newId);
       }
     }
@@ -3748,6 +4173,169 @@ export function createEditor(canvas, { onChange = () => {}, onEditText = () => {
     addPage,
     deletePage,
     goToPage,
+    getTocData() {
+      const describePage = (p) => {
+        const textMark = p.marks?.find(m => m.type === 'text' && m.text?.trim());
+        if (textMark) return textMark.text.trim().replace(/\s+/g, ' ').slice(0, 42);
+        const imgs = p.marks?.filter(m => m.type === 'image').length || 0;
+        const marks = p.marks?.length || 0;
+        if (p.bg?.layers?.length) return `Tài liệu PDF (${p.bg.layers.length} trang)${marks ? ` · ${marks} ghi chú` : ''}`;
+        if (p.bg?.src) return `Trang nền ảnh/PDF${marks ? ` · ${marks} nét` : ''}`;
+        if (imgs && marks === imgs) return `${imgs} hình ảnh`;
+        if (marks) return `${marks} nét / hình vẽ`;
+        return 'Trang chưa có nội dung';
+      };
+      const pages = note.pages.map((p, index) => ({
+        index,
+        number: index + 1,
+        active: index === note.pageIndex,
+        markCount: Array.isArray(p.marks) ? p.marks.length : 0,
+        hasPdf: Boolean(p.bg?.pdfId || p.bg?.layers?.length || p.bg?.src),
+        pdfPageCount: Array.isArray(p.bg?.layers) ? p.bg.layers.length : 0,
+        paper: p.paper,
+        snippet: describePage(p),
+      }));
+      const cur = page();
+      const bg = cur.bg;
+      const layers = [];
+      if (bg && Array.isArray(bg.layers) && bg.layers.length) {
+        const scaleY = bg.scaleY || 1;
+        let contentY = 0;
+        for (let i = 0; i < bg.layers.length; i++) {
+          const h = (bg.layers[i].h || 0) * scaleY;
+          const visualTop = visualYFromSource(bg, contentY);
+          const visualBottom = visualYFromSource(bg, contentY + h);
+          const sliceBox = { left: 0, right: paperWidth, top: visualTop, bottom: visualBottom };
+          let sliceMarks = 0;
+          let sliceText = '';
+          for (const m of cur.marks) {
+            if (!overlaps(markGeometry(m).bounds, sliceBox)) continue;
+            sliceMarks++;
+            if (!sliceText && m.type === 'text' && m.text?.trim()) {
+              sliceText = m.text.trim().replace(/\s+/g, ' ').slice(0, 40);
+            }
+          }
+          layers.push({
+            index: i,
+            pdfPage: bg.pdfPages?.[i] ?? (i + 1),
+            visualTop,
+            visualBottom,
+            snippet: sliceText || (sliceMarks ? `${sliceMarks} ghi chú trên trang` : 'Chưa viết ghi chú'),
+          });
+          contentY += h;
+        }
+      }
+      const centerWorldY = (height * 0.35 - camera.y) / camera.z;
+      let activeLayerIndex = -1;
+      for (let i = 0; i < layers.length; i++) {
+        if (centerWorldY >= layers[i].visualTop - 40 && centerWorldY <= layers[i].visualBottom + 40) {
+          activeLayerIndex = i;
+          break;
+        }
+        if (centerWorldY >= layers[i].visualTop - 40) activeLayerIndex = i;
+      }
+      const pdfId = bg?.pdfId || null;
+      let pdfOutline = [];
+      if (pdfId) {
+        if (pdfOutlineCache.has(pdfId)) pdfOutline = pdfOutlineCache.get(pdfId);
+        else loadPdfOutline(pdfId);
+      }
+      return {
+        title: note.title,
+        activePageIndex: note.pageIndex,
+        pages,
+        pdfLayers: layers.map(l => ({ ...l, active: l.index === activeLayerIndex })),
+        pdfOutline,
+      };
+    },
+    renderThumbnail(targetCanvas, { pageIndex = note.pageIndex, layerIdx = null } = {}) {
+      const pg = note.pages[pageIndex];
+      if (!pg || !targetCanvas) return false;
+      const thumbW = 96;
+      let top = 0;
+      let spanH = Math.round(paperWidth * 1.32);
+      if (layerIdx !== null && Array.isArray(pg.bg?.layers) && pg.bg.layers[layerIdx]) {
+        const bg = pg.bg;
+        const scaleY = bg.scaleY || 1;
+        let contentY = 0;
+        for (let i = 0; i < layerIdx; i++) contentY += (bg.layers[i].h || 0) * scaleY;
+        const h = (bg.layers[layerIdx].h || 0) * scaleY;
+        top = visualYFromSource(bg, contentY);
+        spanH = Math.max(120, visualYFromSource(bg, contentY + h) - top);
+      } else {
+        let contentBottom = Math.round(paperWidth * 1.32);
+        for (const m of pg.marks) {
+          const b = markGeometry(m).bounds;
+          if (Number.isFinite(b?.bottom)) contentBottom = Math.max(contentBottom, Math.min(b.bottom + 24, paperWidth * 1.6));
+        }
+        spanH = Math.min(Math.round(paperWidth * 1.55), contentBottom);
+      }
+      const thumbH = clamp(Math.round((spanH / paperWidth) * thumbW), 64, 150);
+      targetCanvas.width = thumbW;
+      targetCanvas.height = thumbH;
+      const scale = thumbW / paperWidth;
+      const c = targetCanvas.getContext('2d', { alpha: false });
+      c.setTransform(scale, 0, 0, scale, 0, -top * scale);
+      const view = { left: 0, right: paperWidth, top, bottom: top + spanH };
+      paintPageSurface(c, pg, view, scale);
+      for (const mark of pg.marks) {
+        if (overlaps(markGeometry(mark).bounds, view)) paintMark(c, mark);
+      }
+      if (pg.bg?.layers?.[layerIdx ?? 0]?.src) {
+        const bgImg = getImage(pg.bg.layers[layerIdx ?? 0].src);
+        if (!bgImg.complete) {
+          bgImg.addEventListener('load', () => {
+            if (targetCanvas.isConnected) this.renderThumbnail(targetCanvas, { pageIndex, layerIdx });
+          }, { once: true });
+        }
+      }
+      return true;
+    },
+    async renderPdfThumb(pdf, pageNumber, targetCanvas, maxWidth = 156) {
+      if (!pdf || !targetCanvas) return;
+      const pdfPage = await pdf.getPage(pageNumber);
+      const unscaled = pdfPage.getViewport({ scale: 1 });
+      const scale = maxWidth / unscaled.width;
+      const viewport = pdfPage.getViewport({ scale });
+      targetCanvas.width = Math.max(1, Math.round(viewport.width));
+      targetCanvas.height = Math.max(1, Math.round(viewport.height));
+      const c = targetCanvas.getContext('2d', { alpha: false });
+      await pdfPage.render({ canvasContext: c, viewport }).promise;
+    },
+    goToPdfLayer(layerIdx, targetPageIndex = note.pageIndex) {
+      if (Number.isInteger(targetPageIndex) && targetPageIndex >= 0 &&
+          targetPageIndex < note.pages.length && targetPageIndex !== note.pageIndex) {
+        goToPage(targetPageIndex);
+      }
+      const bg = page().bg;
+      if (!bg || !Array.isArray(bg.layers) || layerIdx < 0 || layerIdx >= bg.layers.length) return false;
+      const scaleY = bg.scaleY || 1;
+      let contentY = 0;
+      for (let i = 0; i < layerIdx; i++) contentY += (bg.layers[i].h || 0) * scaleY;
+      const visualTop = visualYFromSource(bg, contentY);
+      setCamera({ ...camera, y: Math.min(44, 56 - visualTop * camera.z) });
+      return true;
+    },
+    jumpToPageNumber(num) {
+      const n = Math.floor(Number(num));
+      if (!Number.isFinite(n) || n < 1) return false;
+      const toc = this.getTocData();
+      if (toc.pdfLayers.length) {
+        const byPdfNum = toc.pdfLayers.findIndex(l => l.pdfPage === n);
+        if (byPdfNum >= 0) return this.goToPdfLayer(byPdfNum, note.pageIndex);
+        if (n <= toc.pdfLayers.length) return this.goToPdfLayer(n - 1, note.pageIndex);
+      }
+      if (n <= note.pages.length) {
+        goToPage(n - 1);
+        return true;
+      }
+      for (let pi = 0; pi < note.pages.length; pi++) {
+        const bg = note.pages[pi].bg;
+        const match = Array.isArray(bg?.pdfPages) ? bg.pdfPages.indexOf(n) : -1;
+        if (match >= 0) return this.goToPdfLayer(match, pi);
+      }
+      return false;
+    },
     insertImageFile,
     inspectPdfFile,
     importPdfPages,

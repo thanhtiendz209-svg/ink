@@ -1,7 +1,7 @@
 'use strict';
 
 const cachePrefix = 'ink-study-web-shell-';
-const cacheName = cachePrefix + '0.30.0';
+const cacheName = cachePrefix + '0.35.0';
 const home = new URL('./', self.registration.scope);
 const indexPage = new URL('index.html', home);
 
