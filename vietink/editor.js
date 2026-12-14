@@ -1830,7 +1830,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return clamp(src + (visualY - dest), 0, fullH);
   }
 
-  function visualYFromSource(bg, sourceY) {
+  function visualYFromSource(bg, sourceY, { afterGap = false } = {}) {
     const fullH = contentHeight(bg);
     const gaps = sortedGaps(bg);
     let src = 0;
@@ -1838,7 +1838,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const target = clamp(sourceY, 0, fullH);
     for (const gap of gaps) {
       const cut = clamp(gap.at, 0, fullH);
-      if (target <= cut) return dest + (target - src);
+      if (target < cut || (target === cut && !afterGap)) return dest + (target - src);
       dest += (cut - src) + gap.amount;
       src = cut;
     }
@@ -3487,23 +3487,25 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return Math.min(p.height, Math.ceil(maxBottom));
   }
 
-  function exportPageBreaks(p, usedHeight, a4Height) {
+  function pdfPageSlices(p, a4Height) {
     const occupied = [];
     for (const mark of p.marks) {
-      const { top, bottom } = markGeometry(mark).bounds;
+      const { left, right, top, bottom } = markGeometry(mark).bounds;
+      if (bottom < 0 || right < 0 || left > paperWidth) continue;
       // Leave clearance for antialiasing and the ends of nearby pen strokes.
-      occupied.push({ top: Math.floor(top - 4), bottom: Math.ceil(bottom + 4) });
+      occupied.push({ top: Math.max(0, Math.floor(top - 4)), bottom: Math.ceil(bottom + 4) });
     }
     if (p.bg?.src) {
-      const bg = p.bg;
+      const bg = p.bg.layers?.length || p.bg.h
+        ? p.bg
+        : { ...p.bg, h: getImage(p.bg.src).naturalHeight };
       const layers = bg.layers?.length ? bg.layers : [bg];
-      let sourceTop = 0;
-      let top = bg.y || 0;
+      let sourceY = 0;
       for (const layer of layers) {
-        sourceTop += (layer.h || 0) * (bg.scaleY || 1);
-        const bottom = visualYFromSource(bg, sourceTop);
-        occupied.push({ top, bottom });
-        top = bottom;
+        const top = visualYFromSource(bg, sourceY, { afterGap: true });
+        sourceY += layer.h * (bg.scaleY || 1);
+        const bottom = visualYFromSource(bg, sourceY);
+        if (bottom > Math.max(0, top)) occupied.push({ top: Math.max(0, top), bottom });
       }
     }
 
@@ -3518,24 +3520,18 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       }
     }
 
-    const breaks = [];
-    let top = 0;
-    let index = 0;
-    while (usedHeight - top > a4Height + 80) {
-      const target = top + a4Height;
-      while (index < spans.length && spans[index].bottom <= target) index++;
-      const span = spans[index];
-      let end = target;
-      if (span && span.top < target) {
-        // Let large objects occupy a taller page when moving the break up would leave most of the page blank.
-        end = span.top >= top + a4Height * 0.65 ? span.top : span.bottom;
+    // The PDF page begins and ends at content bounds. Empty space at a break
+    // belongs to neither page, while spacing within a slice stays intact.
+    const slices = [];
+    for (const span of spans) {
+      const current = slices[slices.length - 1];
+      if (current && span.bottom - current.top <= a4Height + 80) {
+        current.bottom = span.bottom;
+      } else {
+        slices.push({ ...span });
       }
-      if (usedHeight - end <= 80) break;
-      breaks.push(end);
-      top = end;
     }
-    breaks.push(usedHeight);
-    return breaks;
+    return slices.length ? slices : [{ top: 0, bottom: Math.min(p.height, a4Height) }];
   }
 
   async function warmPdfForExport(p, outScale = 2) {
@@ -3568,17 +3564,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     }
   }
 
-  function renderPageSliceToCanvas(p, sliceTop, sliceHeight, outScale = 1.5, pageHeight = sliceHeight) {
+  function renderPageSliceToCanvas(p, sliceTop, sliceHeight, outScale = 1.5) {
     const out = document.createElement('canvas');
-    out.width = Math.round(paperWidth * outScale);
-    out.height = Math.round(pageHeight * outScale);
+    out.width = Math.max(1, Math.round(paperWidth * outScale));
+    out.height = Math.max(1, Math.round(sliceHeight * outScale));
     const c = out.getContext('2d', { alpha: false });
-    c.setTransform(outScale, 0, 0, outScale, 0, 0);
     c.fillStyle = p.paperColor || defaultPaperColor;
-    c.fillRect(0, 0, paperWidth, pageHeight);
-    c.beginPath();
-    c.rect(0, 0, paperWidth, sliceHeight);
-    c.clip();
+    c.fillRect(0, 0, out.width, out.height);
+    c.setTransform(out.width / paperWidth, 0, 0, out.height / sliceHeight, 0, 0);
     c.translate(0, -sliceTop);
     const sliceView = { left: 0, right: paperWidth, top: sliceTop, bottom: sliceTop + sliceHeight };
     paintPageSurface(c, p, sliceView, outScale);
@@ -3670,14 +3663,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       const images = p.marks.filter(mark => mark.type === 'image');
       if (p.bg?.src) images.push(...(p.bg.layers?.length ? p.bg.layers : [p.bg]));
       await Promise.allSettled(images.map(({ src }) => getImage(src).decode()));
-      const usedH = pageUsedHeight(p);
-      let top = 0;
-      for (const end of exportPageBreaks(p, usedH, a4SliceH)) {
-        const sliceHeight = end - top;
-        const pageHeight = end === usedH ? sliceHeight : Math.max(a4SliceH, sliceHeight);
-        const scale = Math.min(outScale, 4096 / pageHeight);
-        slides.push(await encodeSlice(renderPageSliceToCanvas(p, top, sliceHeight, scale, pageHeight)));
-        top = end;
+      for (const { top, bottom } of pdfPageSlices(p, a4SliceH)) {
+        const sliceHeight = bottom - top;
+        const scale = Math.min(outScale, 4096 / sliceHeight);
+        slides.push(await encodeSlice(renderPageSliceToCanvas(p, top, sliceHeight, scale)));
       }
     }
     return slides;
