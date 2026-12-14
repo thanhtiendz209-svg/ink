@@ -12,9 +12,9 @@
   <link rel="manifest" href="./manifest.webmanifest?v=0.35.0">
   <link rel="icon" href="./icons/favicon.ico?v=0.35.0">
   <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.35.0">
-  <link rel="stylesheet" href="./editor.css?v=0.35.0">
-  <script defer src="./install.js?v=0.35.0"></script>
-  <script type="module" src="./app.js?v=0.35.0"></script>
+  <link rel="stylesheet" href="./editor.css?v=0.35.2">
+  <script defer src="./install.js?v=0.35.1"></script>
+  <script type="module" src="./app.js?v=0.35.2"></script>
 </head>
 <body class="scrble">
   <nav class="ribbon" aria-label="Công cụ viết và vẽ">
@@ -153,7 +153,7 @@
         <button class="tool icon-only" id="gap-dock" type="button" data-mode="bg-stretch" data-icon="gap" title="Chèn & xóa khoảng trống PDF" aria-label="Chèn dòng" hidden></button>
         <div class="tool-group zoom">
           <button class="tool icon-only" id="zoom-out" data-icon="minus" title="Thu nhỏ trang" aria-label="Thu nhỏ trang"></button>
-          <button class="tool zoom-fit" id="zoom-fit" title="Vừa chiều ngang" aria-label="Vừa trang">100%</button>
+          <button class="tool zoom-fit" id="zoom-fit" title="Vừa chiều ngang tại vị trí đang xem" aria-label="Vừa chiều ngang tại vị trí đang xem">100%</button>
           <button class="tool icon-only" id="zoom-in" data-icon="plus" title="Phóng to trang" aria-label="Phóng to trang"></button>
         </div>
         <button class="tool dock-install-btn" id="dock-install" type="button" data-icon="download" title="Cài Ink Study thành App trên máy" hidden>Cài App</button>
@@ -165,7 +165,7 @@
 
   <section class="doc-sheet" id="doc-sheet" hidden aria-label="Tùy chọn ghi chú">
     <header class="panel-heading">
-      <h2>Tài liệu & Xuất bản</h2>
+      <h2>Tài liệu</h2>
       <button class="tool icon-only" type="button" id="doc-close" data-icon="close" aria-label="Đóng tùy chọn"></button>
     </header>
     <label class="doc-row">
@@ -183,6 +183,7 @@
       <button class="tool doc-action" id="print-pdf" type="button" data-icon="print">In trang (Print)</button>
       <button class="tool doc-action" id="fullscreen" type="button" data-icon="fullscreen">Toàn màn hình</button>
       <button class="tool doc-action" id="open-paper-from-doc" type="button" data-icon="paper">Màu nền & Kẻ</button>
+      <button class="tool doc-action" id="install" type="button" data-icon="download" hidden>Cài ứng dụng</button>
     </div>
 
     <div class="doc-section-label">Tệp tạm (.is) — Lưu & Mở lại để viết tiếp</div>
@@ -206,10 +207,8 @@
       </div>
     </div>
 
-    <div class="doc-section-label">Xuất bản Web, Windows & Điện thoại</div>
+    <div class="doc-section-label">Sao lưu & Khôi phục</div>
     <div class="doc-grid-actions">
-      <button class="tool doc-action accent" id="install" type="button" data-icon="download" hidden>Cài App (Windows / Mobile)</button>
-      <button class="tool doc-action" id="publish-guide-btn" type="button" data-icon="app">Hướng dẫn tải & xuất bản</button>
       <button class="tool doc-action" id="backup-export" type="button" data-icon="download">Sao lưu dữ liệu (.json)</button>
       <button class="tool doc-action" id="backup-import" type="button" data-icon="notebook">Khôi phục bản sao lưu</button>
     </div>
@@ -421,32 +420,17 @@
     </div>
   </div>
 
-  <!-- Publish & Install App Guide Modal -->
-  <div class="modal-backdrop" id="publish-modal" hidden role="dialog" aria-modal="true" aria-labelledby="publish-modal-title">
-    <div class="modal-card modal-wide">
+  <div class="modal-backdrop" id="install-guide" hidden role="dialog" aria-modal="true" aria-labelledby="install-guide-title">
+    <div class="modal-card">
       <header class="panel-heading">
-        <h2 id="publish-modal-title">Xuất bản Web & Tải App cho Windows / Điện thoại</h2>
-        <button class="tool icon-only" type="button" id="publish-modal-close" data-icon="close" aria-label="Đóng"></button>
+        <h2 id="install-guide-title">Cài Ink Study</h2>
+        <button class="tool icon-only" type="button" id="install-guide-close" data-icon="close" aria-label="Đóng"></button>
       </header>
-      <div class="guide-sections">
-        <div class="guide-box">
-          <h3>1. Chạy App độc lập trên Windows & Điện thoại (không thanh trình duyệt)</h3>
-          <p><strong>Chạy ngay trên máy Windows này:</strong> Nhấp đúp file <code>Mo-InkStudy-App.vbs</code> ở thư mục dự án để mở Ink Study trong cửa sổ ứng dụng riêng biệt (không có thanh địa chỉ hay tab trình duyệt).</p>
-          <p><strong>Cài App PWA (Windows Edge/Chrome):</strong> Bấm biểu tượng <em>Cài đặt ứng dụng</em> ở góc phải thanh địa chỉ (hoặc <code>⋮ → Ứng dụng → Cài đặt Ink Study</code>). App chạy offline hoàn toàn và hỗ trợ bấm đúp tệp <code>.is</code> từ File Explorer để mở viết tiếp.</p>
-          <p><strong>Điện thoại (Android / iOS):</strong> Chrome Android bấm <code>⋮ → Cài đặt ứng dụng</code>; Safari iOS bấm <code>Chia sẻ → Thêm vào Màn hình chính</code>.</p>
-        </div>
-        <div class="guide-box">
-          <h3>2. Xuất bản lên Internet miễn phí & Xuất PDF trực tiếp</h3>
-          <p>Thư mục <code>vietink/</code> là web tĩnh thuần — tải lên <strong>GitHub Pages</strong>, <strong>Cloudflare Pages</strong>, <strong>Netlify</strong> hoặc <strong>Vercel</strong> để chạy ngay. Nút <strong>Xuất PDF (.pdf)</strong> tải trực tiếp file <code>.pdf</code> về máy không cần hộp thoại In.</p>
-        </div>
-        <div class="guide-box">
-          <h3>3. Đóng gói thành phần mềm cài đặt (.exe / .msix / .apk)</h3>
-          <p>Có sẵn cấu hình Electron trong <code>desktop-electron/</code> để build <code>.exe</code> cho Windows (cần Node.js), hoặc dán link HTTPS vào <strong>PWABuilder.com</strong> để xuất <code>.msix</code> (Windows) và <code>.apk/.aab</code> (Android).</p>
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button type="button" class="tool modal-btn primary" id="publish-modal-ok">Đã hiểu</button>
-      </div>
+      <ul class="install-steps">
+        <li><strong>Windows</strong> · Bấm biểu tượng cài đặt trên thanh địa chỉ của Edge hoặc Chrome.</li>
+        <li><strong>Android</strong> · Trong Chrome, mở menu ⋮ và chọn <em>Cài đặt ứng dụng</em>.</li>
+        <li><strong>iPhone hoặc iPad</strong> · Trong Safari, chọn <em>Chia sẻ → Thêm vào Màn hình chính</em>.</li>
+      </ul>
     </div>
   </div>
 </body>

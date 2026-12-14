@@ -1071,11 +1071,11 @@ body.drag-over #stage::after {
 .note-item:hover { background: var(--hover); }
 .note-item[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
 .note-item .note-item-body { flex: 1; min-width: 0; }
-.note-item .note-item-title { display: block; font-size: .85rem; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-item .note-item-title { display: block; font-size: .85rem; font-weight: 620; white-space: normal; overflow-wrap: anywhere; }
 .note-item .note-item-meta { display: block; font-size: .72rem; color: var(--muted); font-weight: 500; }
 .note-item .note-delete, .notebook-head .notebook-delete, .notebook-head .notebook-add-note { width: 1.8rem; height: 1.8rem; min-width: 1.8rem; flex: none; opacity: .75; }
 
-/* Document / Export / Publish Sheet */
+/* Document and export controls */
 .doc-sheet {
   position: fixed;
   left: 50%;
@@ -1134,7 +1134,7 @@ body.drag-over #stage::after {
   text-transform: uppercase;
 }
 
-/* Modals (PDF Page Selection & Publish Guide) */
+/* Modals */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1281,21 +1281,8 @@ body.drag-over #stage::after {
 .modal-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .modal-btn.primary:hover { background: #0c5aa0; }
 
-.guide-sections { display: flex; flex-direction: column; gap: .65rem; }
-.guide-box {
-  padding: .65rem .8rem;
-  border-radius: 12px;
-  background: var(--chrome);
-  border: 1px solid var(--line);
-}
-.guide-box h3 { margin: 0 0 .35rem; font-size: .86rem; color: #0f172a; }
-.guide-box p { margin: .25rem 0; font-size: .8rem; color: #334155; line-height: 1.45; }
-.guide-box code {
-  background: rgba(15, 23, 42, 0.06);
-  padding: .08rem .32rem;
-  border-radius: 5px;
-  font-size: .76rem;
-}
+.install-steps { margin: .75rem 0 0; padding-inline-start: 1.25rem; line-height: 1.5; }
+.install-steps li + li { margin-top: .5rem; }
 
 /* Responsive Breakpoints */
 @media (max-width: 960px) {

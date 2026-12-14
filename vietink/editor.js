@@ -1210,9 +1210,9 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
           .map(n => ({
             id: n.id,
             notebookId: n.notebookId,
-            title: n.title,
+            title: n.id === noteId ? note.title : n.title,
             updatedAt: n.updatedAt,
-            pageCount: Array.isArray(n.pages) ? n.pages.length : 1,
+            pageCount: n.id === noteId ? note.pages.length : (n.pages?.length || 1),
             active: n.id === noteId,
           }))
           .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
@@ -1324,7 +1324,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     writeLibraryAsync(snapshot).then(ok => {
       saved = ok;
       saveError = !ok;
-      notify(false);
+      notify();
     });
     try {
       localStorage.setItem(storageKey, JSON.stringify({
@@ -1413,6 +1413,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   function requestDraw() {
     if (!frame) frame = requestAnimationFrame(now => {
       frame = 0;
+      scrollSelectionAtEdge(now);
       draw(ctx, now);
     });
   }
@@ -1544,7 +1545,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       }
     }
     const hitPoints = (!fountain && !isShape && points.length >= 3) ? smoothPoints(points, inkLerp) : points;
-    result = { points: hitPoints, bounds: inflate(bounds, ruleWidth(mark) / 2), path };
+    const pressure = variable ? points.reduce((max, point) => Math.max(max, point.p ?? 1), 1) : 1;
+    result = { points: hitPoints, bounds: inflate(bounds, ruleWidth(mark) * pressure / 2), path };
     geometry.set(mark, result);
     return result;
   }
@@ -2620,6 +2622,36 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     canvas.style.cursor = '';
   }
 
+  function updateSelectionDrag(point) {
+    const world = model({ x: point.x, y: Math.min(point.y, height) });
+    if (gesture.kind === 'marquee') {
+      gesture.end = paperPoint(world);
+    } else {
+      const delta = subtract(world, gesture.start);
+      const { left, right, top } = gesture.bounds;
+      gesture.delta = {
+        x: clamp(delta.x, Math.min(0, -left), Math.max(0, paperWidth - right)),
+        y: Math.max(Math.min(0, -top), delta.y),
+      };
+    }
+  }
+
+  function scrollSelectionAtEdge(now) {
+    if (!gesture?.edgeScroll) return;
+    const point = pointerGroup.get(gesture.pointer)?.point;
+    if (!point) return;
+    const edge = Math.min(64, height / 4);
+    const proximity = clamp((point.y - (height - edge)) / edge, 0, 1);
+    if (proximity === 0) {
+      gesture.scrollTime = undefined;
+      return;
+    }
+    const elapsed = Math.min(64, now - (gesture.scrollTime ?? now - 16));
+    gesture.scrollTime = now;
+    setCamera({ ...camera, y: camera.y - 0.95 * proximity ** 2 * elapsed }, false, true);
+    updateSelectionDrag(point);
+  }
+
   function updatePointer(event) {
     const point = local(event);
     pointerGroup.set(event.pointerId, { point, type: event.pointerType });
@@ -2660,18 +2692,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       requestDraw();
       return;
     }
-    if (gesture.kind === 'marquee' || gesture.kind === 'text-box') {
+    if (gesture.kind === 'text-box') {
       gesture.end = paperPoint(model(point));
       requestDraw();
       return;
     }
-    if (gesture.kind === 'move') {
-      const delta = subtract(model(point), gesture.start);
-      const bounds = gesture.bounds;
-      gesture.delta = {
-        x: clamp(delta.x, Math.min(0, -bounds.left), Math.max(0, paperWidth - bounds.right)),
-        y: Math.max(Math.min(0, -bounds.top), delta.y),
-      };
+    if (gesture.kind === 'marquee' || gesture.kind === 'move') {
+      if (length(subtract(model(point), gesture.start)) > 3 / camera.z) gesture.edgeScroll = true;
+      updateSelectionDrag(point);
       requestDraw();
       return;
     }
@@ -3459,6 +3487,57 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return Math.min(p.height, Math.ceil(maxBottom));
   }
 
+  function exportPageBreaks(p, usedHeight, a4Height) {
+    const occupied = [];
+    for (const mark of p.marks) {
+      const { top, bottom } = markGeometry(mark).bounds;
+      // Leave clearance for antialiasing and the ends of nearby pen strokes.
+      occupied.push({ top: Math.floor(top - 4), bottom: Math.ceil(bottom + 4) });
+    }
+    if (p.bg?.src) {
+      const bg = p.bg;
+      const layers = bg.layers?.length ? bg.layers : [bg];
+      let sourceTop = 0;
+      let top = bg.y || 0;
+      for (const layer of layers) {
+        sourceTop += (layer.h || 0) * (bg.scaleY || 1);
+        const bottom = visualYFromSource(bg, sourceTop);
+        occupied.push({ top, bottom });
+        top = bottom;
+      }
+    }
+
+    occupied.sort((a, b) => a.top - b.top);
+    const spans = [];
+    for (const span of occupied) {
+      const previous = spans[spans.length - 1];
+      if (previous && span.top < previous.bottom) {
+        previous.bottom = Math.max(previous.bottom, span.bottom);
+      } else {
+        spans.push(span);
+      }
+    }
+
+    const breaks = [];
+    let top = 0;
+    let index = 0;
+    while (usedHeight - top > a4Height + 80) {
+      const target = top + a4Height;
+      while (index < spans.length && spans[index].bottom <= target) index++;
+      const span = spans[index];
+      let end = target;
+      if (span && span.top < target) {
+        // Let large objects occupy a taller page when moving the break up would leave most of the page blank.
+        end = span.top >= top + a4Height * 0.65 ? span.top : span.bottom;
+      }
+      if (usedHeight - end <= 80) break;
+      breaks.push(end);
+      top = end;
+    }
+    breaks.push(usedHeight);
+    return breaks;
+  }
+
   async function warmPdfForExport(p, outScale = 2) {
     if (!p.bg?.pdfId || !Array.isArray(p.bg.layers)) return;
     const targetMul = clamp(Math.ceil(outScale * 2) / 2, 2, 3);
@@ -3471,10 +3550,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       const pdfPage = await doc.getPage(pageNum);
       const unscaled = pdfPage.getViewport({ scale: 1 });
       const pdfScale = (p.bg.layers[idx].w || (paperWidth - 40)) / unscaled.width;
-      const viewport = pdfPage.getViewport({ scale: pdfScale * targetMul });
+      const rawViewport = pdfPage.getViewport({ scale: pdfScale * targetMul });
+      const shrink = Math.min(1, 4096 / Math.max(rawViewport.width, rawViewport.height));
+      const viewport = shrink < 1
+        ? pdfPage.getViewport({ scale: pdfScale * targetMul * shrink })
+        : rawViewport;
       const outCanvas = document.createElement('canvas');
-      outCanvas.width = Math.min(4096, Math.floor(viewport.width));
-      outCanvas.height = Math.min(4096, Math.floor(viewport.height));
+      outCanvas.width = Math.ceil(viewport.width);
+      outCanvas.height = Math.ceil(viewport.height);
       const c = outCanvas.getContext('2d', { alpha: false });
       await pdfPage.render({ canvasContext: c, viewport }).promise;
       hiResPdfCache.set(key, outCanvas);
@@ -3485,13 +3568,17 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     }
   }
 
-  function renderPageSliceToCanvas(pageIndex, sliceTop, sliceHeight, outScale = 1.5) {
-    const p = note.pages[pageIndex] || page();
+  function renderPageSliceToCanvas(p, sliceTop, sliceHeight, outScale = 1.5, pageHeight = sliceHeight) {
     const out = document.createElement('canvas');
     out.width = Math.round(paperWidth * outScale);
-    out.height = Math.round(sliceHeight * outScale);
+    out.height = Math.round(pageHeight * outScale);
     const c = out.getContext('2d', { alpha: false });
     c.setTransform(outScale, 0, 0, outScale, 0, 0);
+    c.fillStyle = p.paperColor || defaultPaperColor;
+    c.fillRect(0, 0, paperWidth, pageHeight);
+    c.beginPath();
+    c.rect(0, 0, paperWidth, sliceHeight);
+    c.clip();
     c.translate(0, -sliceTop);
     const sliceView = { left: 0, right: paperWidth, top: sliceTop, bottom: sliceTop + sliceHeight };
     paintPageSurface(c, p, sliceView, outScale);
@@ -3555,9 +3642,9 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
 
     const xrefOffset = offset;
     const totalObjs = 2 + totalPages * 3 + 1;
-    pushStr(`xref\n0 ${totalObjs}\n0000000000 65535 f \r\n`);
+    pushStr(`xref\n0 ${totalObjs}\n0000000000 65535 f\r\n`);
     for (let id = 1; id < totalObjs; id++) {
-      pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \r\n`);
+      pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n\r\n`);
     }
     pushStr(`trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
     return new Blob(chunks, { type: 'application/pdf' });
@@ -3570,6 +3657,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       const slide = { width: outCanvas.width, height: outCanvas.height };
       if (needBytes) {
         const blob = await new Promise(resolve => outCanvas.toBlob(resolve, 'image/jpeg', jpegQuality));
+        if (!blob) throw new Error('Không thể tạo ảnh trang PDF.');
         slide.bytes = new Uint8Array(await blob.arrayBuffer());
       }
       if (needDataUrl) {
@@ -3577,18 +3665,19 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       }
       return slide;
     }
-    for (let i = 0; i < note.pages.length; i++) {
-      const p = note.pages[i];
+    for (const p of note.pages) {
       await warmPdfForExport(p, outScale).catch(() => { });
+      const images = p.marks.filter(mark => mark.type === 'image');
+      if (p.bg?.src) images.push(...(p.bg.layers?.length ? p.bg.layers : [p.bg]));
+      await Promise.allSettled(images.map(({ src }) => getImage(src).decode()));
       const usedH = pageUsedHeight(p);
-      if (usedH <= a4SliceH + 80) {
-        slides.push(await encodeSlice(renderPageSliceToCanvas(i, 0, usedH, outScale)));
-      } else {
-        for (let top = 0; top < usedH; top += a4SliceH) {
-          const h = Math.min(a4SliceH, usedH - top);
-          if (h < 24) break;
-          slides.push(await encodeSlice(renderPageSliceToCanvas(i, top, h, outScale)));
-        }
+      let top = 0;
+      for (const end of exportPageBreaks(p, usedH, a4SliceH)) {
+        const sliceHeight = end - top;
+        const pageHeight = end === usedH ? sliceHeight : Math.max(a4SliceH, sliceHeight);
+        const scale = Math.min(outScale, 4096 / pageHeight);
+        slides.push(await encodeSlice(renderPageSliceToCanvas(p, top, sliceHeight, scale, pageHeight)));
+        top = end;
       }
     }
     return slides;
@@ -3598,7 +3687,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const p = page();
     const outScale = Math.min(2, (pixelRatio || 1) * 1.5);
     await warmPdfForExport(p, outScale).catch(() => { });
-    const out = renderPageSliceToCanvas(note.pageIndex, 0, pageUsedHeight(p), outScale);
+    const out = renderPageSliceToCanvas(p, 0, pageUsedHeight(p), outScale);
     const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('Không thể tạo ảnh PNG.');
     const url = URL.createObjectURL(blob);
@@ -3623,14 +3712,20 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   async function printPdf() {
-    const slides = await collectExportSlides(1.5, 0.92, { needBytes: false, needDataUrl: true });
     const printWin = window.open('', '_blank');
     if (!printWin) throw new Error('Trình duyệt chặn cửa sổ in. Hãy cho phép popup để in.');
-    const body = slides.map(s =>
-      `<div style="page-break-after:always;margin:0;padding:0"><img src="${s.dataUrl}" style="width:100%;display:block"/></div>`
-    ).join('');
+    let slides;
+    try {
+      slides = await collectExportSlides(1.5, 0.92, { needBytes: false, needDataUrl: true });
+    } catch (error) {
+      printWin.close();
+      throw error;
+    }
+    const body = slides.map(s => `<div class="print-page"><img src="${s.dataUrl}" alt=""></div>`).join('');
     printWin.document.write(`<!doctype html><html><head><title>${safeFilename()}</title>
-      <style>@page{margin:10mm} body{margin:0} img{width:100%;display:block}</style></head>
+      <style>@page{size:A4;margin:10mm} body{margin:0} .print-page{break-inside:avoid}
+      .print-page + .print-page{break-before:page}
+      img{width:100%;max-height:275mm;object-fit:contain;object-position:center top;display:block}</style></head>
       <body>${body}<script>onload=()=>{print();setTimeout(()=>close(),800)}<\/script></body></html>`);
     printWin.document.close();
     return true;
@@ -4367,7 +4462,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     zoomBy(factor) {
       if (factor > 0 && Number.isFinite(factor)) zoomAt(factor, { x: width / 2, y: height / 2 });
     },
-    fit: () => setCamera(fittedCamera()),
+    fit() {
+      const anchorY = height / 2;
+      const worldY = model({ x: 0, y: anchorY }).y;
+      const next = fittedCamera();
+      setCamera({ ...next, y: anchorY - worldY * next.z });
+    },
     exportPng,
     exportPdf,
     printPdf,

@@ -1,4 +1,4 @@
-import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.35.0';
+import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.35.2';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -44,7 +44,6 @@ const icons = {
   trash: '<path d="M4 7h16m-10 4v6m4-6v6M7 7l1 13h8l1-13M9 7V4h6v3"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-  app: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/>',
   gap: '<path d="M5 12h14" stroke-width="2"/><path d="m9 7 3-3 3 3M9 17l3 3 3-3"/>',
   notebook: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5zM12 3h5.5A2.5 2.5 0 0 1 20 5.5v13a2.5 2.5 0 0 1-2.5 2.5H12"/>',
   move: '<path d="M12 3v18M3 12h18m-3-3 3 3-3 3M9 6l3-3 3 3m0 12-3 3-3-3"/>',
@@ -224,7 +223,7 @@ function renderState(next) {
   const zoomBtn = $('zoom-fit');
   if (zoomBtn) {
     zoomBtn.textContent = `${Math.round(next.zoom * 100)}%`;
-    zoomBtn.title = `Vừa chiều ngang · đang ${Math.round(next.zoom * 100)}%`;
+    zoomBtn.title = `Vừa chiều ngang tại vị trí đang xem · ${zoomBtn.textContent}`;
     zoomBtn.setAttribute('aria-label', zoomBtn.title);
   }
   $('undo').disabled = !next.canUndo;
@@ -1038,7 +1037,7 @@ document.addEventListener('fullscreenchange', () => {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (!$('pdf-modal').hidden) { closePdfModal(); return; }
-    if (!$('publish-modal').hidden) { closePublishModal(); return; }
+    if (!$('install-guide').hidden) { closeInstallGuide(); return; }
     if (!$('library-panel').hidden) {
       closeLibrary();
       $('library-toggle').focus();
@@ -1675,18 +1674,17 @@ if ($('open-paper-from-doc')) {
   };
 }
 
-// Publish guide & Backup
-function openPublishModal() {
+function openInstallGuide() {
   closeDocSheet();
-  $('publish-modal').hidden = false;
+  $('install-guide').hidden = false;
+  $('install-guide-close').focus();
 }
-function closePublishModal() {
-  $('publish-modal').hidden = true;
+function closeInstallGuide() {
+  $('install-guide').hidden = true;
+  $('doc-menu').focus();
 }
-if ($('publish-guide-btn')) $('publish-guide-btn').onclick = openPublishModal;
-if ($('publish-modal-close')) $('publish-modal-close').onclick = closePublishModal;
-if ($('publish-modal-ok')) $('publish-modal-ok').onclick = closePublishModal;
-window.addEventListener('ink-open-install-guide', openPublishModal);
+$('install-guide-close').onclick = closeInstallGuide;
+window.addEventListener('ink-open-install-guide', openInstallGuide);
 
 if ($('backup-export')) {
   $('backup-export').onclick = async () => {
@@ -1750,7 +1748,7 @@ if ($('palm-dock-btn')) {
 }
 
 function forceChromeInteractive() {
-  for (const id of ['sheet-backdrop', 'library-backdrop', 'doc-sheet', 'library-panel', 'brush-panel', 'eraser-panel', 'shape-panel', 'paper-panel', 'more-panel', 'selection-strip', 'bg-strip', 'pdf-modal', 'publish-modal', 'text-editor-overlay', 'toast']) {
+  for (const id of ['sheet-backdrop', 'library-backdrop', 'doc-sheet', 'library-panel', 'brush-panel', 'eraser-panel', 'shape-panel', 'paper-panel', 'more-panel', 'selection-strip', 'bg-strip', 'pdf-modal', 'install-guide', 'text-editor-overlay', 'toast']) {
     const el = $(id);
     if (el) {
       el.hidden = true;
