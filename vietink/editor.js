@@ -7,7 +7,7 @@ import {
   idbListPdfIds,
   arrayBufferToBase64,
   base64ToArrayBuffer,
-} from './storage.js?v=0.30.0';
+} from './storage.js?v=0.36.0';
 
 const storageKey = 'vietink-trial-2026-v2';
 const libraryKey = 'vietink-library-v1';
@@ -976,7 +976,7 @@ export function parsePageSelection(spec, totalPages) {
     return Array.from({ length: totalPages }, (_, i) => i + 1);
   }
   const picked = new Set();
-  for (const token of raw.split(/[,;\s]+/)) {
+  for (const token of raw.replace(/\s*[-–—]\s*/g, '-').split(/[,;\s]+/)) {
     if (!token) continue;
     const range = token.match(/^(\d+)\s*-\s*(\d+)$/);
     if (range) {
@@ -1124,6 +1124,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   let saveTimer = 0;
   let cameraTimer = 0;
   let pendingSave = false;
+  let saveRevision = 0;
   let saved = true;
   let saveError = false;
   let libraryDirty = true;
@@ -1226,15 +1227,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   async function writeLibraryAsync(libSnapshot) {
-    let ok = false;
+    hasLocalMutation = true;
     try {
       await idbSetLibrary(libSnapshot);
-      ok = true;
     } catch {
-      ok = tryWriteLocalStorage(libSnapshot);
+      return tryWriteLocalStorage(libSnapshot);
     }
-    if (ok) tryWriteLocalStorage(libSnapshot); // Best-effort mirror for small libraries
-    return ok;
+    tryWriteLocalStorage(libSnapshot);
+    return true;
   }
 
   async function initIndexedDb() {
@@ -1293,6 +1293,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
 
   function persistCameraOnly() {
     clearTimeout(cameraTimer);
+    cameraTimer = 0;
+    if (pendingSave) return;
     library = {
       ...library,
       cameras: { ...library.cameras, [noteId]: { ...camera } },
@@ -1303,10 +1305,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
 
   function persist() {
     clearTimeout(saveTimer);
+    if (!pendingSave) {
+      if (cameraTimer) persistCameraOnly();
+      return;
+    }
     clearTimeout(cameraTimer);
-    if (!pendingSave) return;
+    cameraTimer = 0;
     pendingSave = false;
-    const pages = serializePages(note.pages);
+    const pages = note.pages;
     const snapshot = {
       ...library,
       cameras: { ...library.cameras, [noteId]: { ...camera } },
@@ -1321,7 +1327,9 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     };
     library = snapshot;
     libraryDirty = true;
+    const revision = ++saveRevision;
     writeLibraryAsync(snapshot).then(ok => {
+      if (pendingSave || revision !== saveRevision || noteId !== snapshot.activeNoteId) return;
       saved = ok;
       saveError = !ok;
       notify();
@@ -1369,7 +1377,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     if (!history.length) return;
     cancelInteraction();
     opposite.push(note);
-    note = history.pop();
+    note = { ...history.pop(), title: note.title };
     selection = new Set();
     extendPaper();
     changed({ save: true, scene: true, lib: true });
@@ -1756,7 +1764,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
           }
           dest += slice;
         }
-        if (needHiRes && !hiMatch.exact && layerVisible) {
+        if (needHiRes && !hiMatch.exact && layerVisible && !view?.exporting) {
           const pdfPageNum = bg.pdfPages?.[layerIdx] ?? (layerIdx + 1);
           scheduleHiResLayer(bg.pdfId, pdfPageNum, layerIdx, targetMul, layer.w);
         }
@@ -1830,7 +1838,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return clamp(src + (visualY - dest), 0, fullH);
   }
 
-  function visualYFromSource(bg, sourceY, { afterGap = false } = {}) {
+  function visualYFromSource(bg, sourceY) {
     const fullH = contentHeight(bg);
     const gaps = sortedGaps(bg);
     let src = 0;
@@ -1838,7 +1846,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const target = clamp(sourceY, 0, fullH);
     for (const gap of gaps) {
       const cut = clamp(gap.at, 0, fullH);
-      if (target < cut || (target === cut && !afterGap)) return dest + (target - src);
+      if (target <= cut) return dest + (target - src);
       dest += (cut - src) + gap.amount;
       src = cut;
     }
@@ -2623,7 +2631,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   function updateSelectionDrag(point) {
-    const world = model({ x: point.x, y: Math.min(point.y, height) });
+    const clamped = { x: clamp(point.x, 0, width), y: clamp(point.y, 0, height) };
+    const world = model(clamped);
     if (gesture.kind === 'marquee') {
       gesture.end = paperPoint(world);
     } else {
@@ -2637,18 +2646,32 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   function scrollSelectionAtEdge(now) {
-    if (!gesture?.edgeScroll) return;
+    if (!gesture?.edgeScroll || (gesture.kind !== 'marquee' && gesture.kind !== 'move')) return;
     const point = pointerGroup.get(gesture.pointer)?.point;
     if (!point) return;
-    const edge = Math.min(64, height / 4);
-    const proximity = clamp((point.y - (height - edge)) / edge, 0, 1);
-    if (proximity === 0) {
+    const edgeTop = Math.min(82, height / 4);
+    const edgeBottom = Math.min(76, height / 4);
+    const edgeX = Math.min(56, width / 5);
+
+    const proxDown = clamp((point.y - (height - edgeBottom)) / edgeBottom, 0, 1);
+    const proxUp = clamp((edgeTop - point.y) / edgeTop, 0, 1);
+    const proxRight = clamp((point.x - (width - edgeX)) / edgeX, 0, 1);
+    const proxLeft = clamp((edgeX - point.x) / edgeX, 0, 1);
+
+    const dirY = proxUp > 0 ? proxUp ** 2 : -(proxDown ** 2);
+    const dirX = proxLeft > 0 ? proxLeft ** 2 : -(proxRight ** 2);
+
+    if (dirX === 0 && dirY === 0) {
       gesture.scrollTime = undefined;
       return;
     }
     const elapsed = Math.min(64, now - (gesture.scrollTime ?? now - 16));
     gesture.scrollTime = now;
-    setCamera({ ...camera, y: camera.y - 0.95 * proximity ** 2 * elapsed }, false, true);
+    const nextX = clamp(camera.x + 0.85 * dirX * elapsed, -paperWidth * camera.z + 36, Math.max(36, width - 36));
+    const nextY = Math.min(44, camera.y + 0.95 * dirY * elapsed);
+    if (nextX === camera.x && nextY === camera.y) return;
+
+    setCamera({ ...camera, x: nextX, y: nextY }, false, true);
     updateSelectionDrag(point);
   }
 
@@ -3399,9 +3422,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const insertAt = after ? note.pageIndex + 1 : note.pageIndex;
     const pages = [...note.pages];
     pages.splice(insertAt, 0, blankPage(cur.paper, cur.paperColor, cur.lineColor));
+    pushHistory();
     note = { ...note, pages, pageIndex: insertAt };
-    undoStack = [];
-    redoStack = [];
     camera = fittedCamera();
     changed({ save: true, scene: true, lib: true });
   }
@@ -3487,7 +3509,28 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return Math.min(p.height, Math.ceil(maxBottom));
   }
 
-  function pdfPageSlices(p, a4Height) {
+  function backgroundLayerBounds(bg) {
+    if (!bg?.src) return [];
+    const layers = bg.layers?.length ? bg.layers : [bg];
+    const gaps = sortedGaps(bg);
+    let offset = bg.y || 0;
+    let sourceY = 0;
+    let gapIndex = 0;
+    return layers.map(layer => {
+      // A gap exactly between two source pages belongs to neither page.
+      while (gapIndex < gaps.length && gaps[gapIndex].at <= sourceY) {
+        offset += gaps[gapIndex++].amount;
+      }
+      const top = sourceY + offset;
+      sourceY += (layer.h || getImage(layer.src).naturalHeight) * (bg.scaleY || 1);
+      while (gapIndex < gaps.length && gaps[gapIndex].at < sourceY) {
+        offset += gaps[gapIndex++].amount;
+      }
+      return { top, bottom: sourceY + offset };
+    });
+  }
+
+  function pdfPageSlices(p, a4Height, layers) {
     const occupied = [];
     for (const mark of p.marks) {
       const { left, right, top, bottom } = markGeometry(mark).bounds;
@@ -3495,18 +3538,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       // Leave clearance for antialiasing and the ends of nearby pen strokes.
       occupied.push({ top: Math.max(0, Math.floor(top - 4)), bottom: Math.ceil(bottom + 4) });
     }
-    if (p.bg?.src) {
-      const bg = p.bg.layers?.length || p.bg.h
-        ? p.bg
-        : { ...p.bg, h: getImage(p.bg.src).naturalHeight };
-      const layers = bg.layers?.length ? bg.layers : [bg];
-      let sourceY = 0;
-      for (const layer of layers) {
-        const top = visualYFromSource(bg, sourceY, { afterGap: true });
-        sourceY += layer.h * (bg.scaleY || 1);
-        const bottom = visualYFromSource(bg, sourceY);
-        if (bottom > Math.max(0, top)) occupied.push({ top: Math.max(0, top), bottom });
-      }
+    for (const { top, bottom } of layers) {
+      if (bottom > Math.max(0, top)) occupied.push({ top: Math.max(0, top), bottom });
     }
 
     occupied.sort((a, b) => a.top - b.top);
@@ -3534,12 +3567,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return slices.length ? slices : [{ top: 0, bottom: Math.min(p.height, a4Height) }];
   }
 
-  async function warmPdfForExport(p, outScale = 2) {
-    if (!p.bg?.pdfId || !Array.isArray(p.bg.layers)) return;
-    const targetMul = clamp(Math.ceil(outScale * 2) / 2, 2, 3);
+  async function warmPdfForExport(p, outScale, start, end) {
+    if (!p.bg?.pdfId || !p.bg.layers?.length || start >= end) return;
+    const effectiveScale = outScale * (p.bg.scaleX || 1);
+    if (effectiveScale <= 1.2) return;
+    const targetMul = effectiveScale <= 2.1 ? 2 : effectiveScale <= 3.3 ? 3 : 4.5;
     const doc = await getPdfDocById(p.bg.pdfId);
     if (!doc) return;
-    for (let idx = 0; idx < p.bg.layers.length; idx++) {
+    for (let idx = start; idx < end; idx++) {
       const key = `${p.bg.pdfId}:${idx}:${targetMul}`;
       if (hiResPdfCache.has(key)) continue;
       const pageNum = p.bg.pdfPages?.[idx] ?? (idx + 1);
@@ -3573,7 +3608,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     c.fillRect(0, 0, out.width, out.height);
     c.setTransform(out.width / paperWidth, 0, 0, out.height / sliceHeight, 0, 0);
     c.translate(0, -sliceTop);
-    const sliceView = { left: 0, right: paperWidth, top: sliceTop, bottom: sliceTop + sliceHeight };
+    const sliceView = { left: 0, right: paperWidth, top: sliceTop, bottom: sliceTop + sliceHeight, exporting: true };
     paintPageSurface(c, p, sliceView, outScale);
     for (const mark of p.marks) {
       if (overlaps(markGeometry(mark).bounds, sliceView)) paintMark(c, mark);
@@ -3643,6 +3678,20 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return new Blob(chunks, { type: 'application/pdf' });
   }
 
+  async function prepareExportImages(p) {
+    const images = p.marks.filter(mark => mark.type === 'image');
+    if (p.bg?.src) images.push(...(p.bg.layers?.length ? p.bg.layers : [p.bg]));
+    await Promise.all(images.map(async ({ src }) => {
+      const img = getImage(src);
+      if (img.complete && img.naturalWidth) return;
+      try {
+        await img.decode();
+      } catch {
+        throw new Error('Không thể tải ảnh trong ghi chú. Hãy kiểm tra ảnh rồi xuất lại.');
+      }
+    }));
+  }
+
   async function collectExportSlides(outScale = 1.6, jpegQuality = 0.9, { needBytes = true, needDataUrl = false } = {}) {
     const a4SliceH = Math.round(paperWidth * 1.4142);
     const slides = [];
@@ -3659,13 +3708,17 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       return slide;
     }
     for (const p of note.pages) {
-      await warmPdfForExport(p, outScale).catch(() => { });
-      const images = p.marks.filter(mark => mark.type === 'image');
-      if (p.bg?.src) images.push(...(p.bg.layers?.length ? p.bg.layers : [p.bg]));
-      await Promise.allSettled(images.map(({ src }) => getImage(src).decode()));
-      for (const { top, bottom } of pdfPageSlices(p, a4SliceH)) {
+      await prepareExportImages(p);
+      const layers = backgroundLayerBounds(p.bg);
+      let layerIndex = 0;
+      for (const { top, bottom } of pdfPageSlices(p, a4SliceH, layers)) {
         const sliceHeight = bottom - top;
         const scale = Math.min(outScale, 4096 / sliceHeight);
+        while (layerIndex < layers.length && layers[layerIndex].bottom <= top) layerIndex++;
+        const firstLayer = layerIndex;
+        while (layerIndex < layers.length && layers[layerIndex].top < bottom) layerIndex++;
+        // Keep the current slice in the bounded high-resolution cache until it is encoded.
+        await warmPdfForExport(p, scale, firstLayer, layerIndex).catch(() => {});
         slides.push(await encodeSlice(renderPageSliceToCanvas(p, top, sliceHeight, scale)));
       }
     }
@@ -3674,14 +3727,16 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
 
   async function exportPng() {
     const p = page();
+    const filename = `${safeFilename()}-trang${note.pageIndex + 1}.png`;
     const outScale = Math.min(2, (pixelRatio || 1) * 1.5);
-    await warmPdfForExport(p, outScale).catch(() => { });
+    await prepareExportImages(p);
+    await warmPdfForExport(p, outScale, 0, p.bg?.layers?.length || 0).catch(() => {});
     const out = renderPageSliceToCanvas(p, 0, pageUsedHeight(p), outScale);
     const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('Không thể tạo ảnh PNG.');
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `${safeFilename()}-trang${note.pageIndex + 1}.png`;
+    link.download = filename;
     link.href = url;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -3689,11 +3744,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   async function exportPdf() {
+    const filename = `${safeFilename()}.pdf`;
     const slides = await collectExportSlides(1.8, 0.9, { needBytes: true, needDataUrl: false });
     const pdfBlob = buildPdfBlob(slides);
     const url = URL.createObjectURL(pdfBlob);
     const link = document.createElement('a');
-    link.download = `${safeFilename()}.pdf`;
+    link.download = filename;
     link.href = url;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
@@ -3701,6 +3757,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   async function printPdf() {
+    const title = safeFilename();
     const printWin = window.open('', '_blank');
     if (!printWin) throw new Error('Trình duyệt chặn cửa sổ in. Hãy cho phép popup để in.');
     let slides;
@@ -3711,11 +3768,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       throw error;
     }
     const body = slides.map(s => `<div class="print-page"><img src="${s.dataUrl}" alt=""></div>`).join('');
-    printWin.document.write(`<!doctype html><html><head><title>${safeFilename()}</title>
+    printWin.document.write(`<!doctype html><html><head><title></title>
       <style>@page{size:A4;margin:10mm} body{margin:0} .print-page{break-inside:avoid}
       .print-page + .print-page{break-before:page}
       img{width:100%;max-height:275mm;object-fit:contain;object-position:center top;display:block}</style></head>
       <body>${body}<script>onload=()=>{print();setTimeout(()=>close(),800)}<\/script></body></html>`);
+    printWin.document.title = title;
     printWin.document.close();
     return true;
   }
@@ -3864,7 +3922,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
 
     if (target === 'new-note') {
       const nbId = library.notes.find(n => n.id === noteId)?.notebookId || library.notebooks[0].id;
-      pendingSave = true;
+      cancelInteraction();
       persist();
       const id = uid('note');
       const cur = page();
@@ -3935,8 +3993,15 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     if (id === noteId) return false;
     const target = library.notes.find(n => n.id === id);
     if (!target) return false;
-    pendingSave = true;
-    persist();
+    cancelInteraction();
+    if (library.notes.some(n => n.id === noteId)) {
+      persist();
+    } else {
+      clearTimeout(saveTimer);
+      clearTimeout(cameraTimer);
+      cameraTimer = 0;
+      pendingSave = false;
+    }
     noteId = target.id;
     note = noteFromEntry(target);
     camera = library.cameras?.[noteId] ?? fittedCamera();
@@ -3982,7 +4047,11 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const notebooks = library.notebooks.filter(nb => nb.id !== id);
     let activeNoteId = library.activeNoteId;
     if (!remainingNotes.some(n => n.id === activeNoteId)) activeNoteId = remainingNotes[0].id;
-    library = { ...library, notebooks, notes: remainingNotes, activeNoteId };
+    const cameras = { ...library.cameras };
+    for (const entry of library.notes) {
+      if (entry.notebookId === id) delete cameras[entry.id];
+    }
+    library = { ...library, notebooks, notes: remainingNotes, activeNoteId, cameras };
     writeLibraryAsync(library);
     libraryDirty = true;
     if (activeNoteId !== noteId) switchToNote(activeNoteId);
@@ -3995,7 +4064,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const nbId = library.notebooks.some(nb => nb.id === notebookId)
       ? notebookId
       : (library.notes.find(n => n.id === noteId)?.notebookId || library.notebooks[0].id);
-    pendingSave = true;
+    cancelInteraction();
     persist();
     const id = uid('note');
     const blank = blankNote();
@@ -4085,11 +4154,11 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   async function exportBackup() {
-    pendingSave = true;
     persist();
-    const allPages = library.notes.flatMap(n => Array.isArray(n.pages) ? n.pages : []);
+    const snapshot = library;
+    const allPages = snapshot.notes.flatMap(n => n.pages);
     const pdfBlobs = await collectPdfBlobs(allPages);
-    const payload = Object.keys(pdfBlobs).length ? { ...library, pdfBlobs } : library;
+    const payload = Object.keys(pdfBlobs).length ? { ...snapshot, pdfBlobs } : snapshot;
     return JSON.stringify(payload);
   }
 
@@ -4101,8 +4170,17 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       parsed?.pdfBlobs,
       ok.notes.flatMap(n => Array.isArray(n.pages) ? n.pages : []),
     );
+    cancelInteraction();
+    clearTimeout(saveTimer);
+    clearTimeout(cameraTimer);
+    cameraTimer = 0;
+    pendingSave = false;
+    saveRevision++;
     library = ok;
-    writeLibraryAsync(library);
+    saved = false;
+    saveError = false;
+    const revision = saveRevision;
+    const writing = writeLibraryAsync(library);
     const target = activeEntry();
     noteId = target.id;
     note = noteFromEntry(target);
@@ -4115,28 +4193,37 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     invalidateScene();
     notify(true);
     requestDraw();
+    const success = await writing;
+    if (revision === saveRevision && !pendingSave && noteId === target.id) {
+      saved = success;
+      saveError = !success;
+      notify(false);
+    }
+    if (!success) throw new Error('Đã mở bản sao lưu nhưng chưa lưu được vào thiết bị.');
     cleanupUnusedPdfs();
     return true;
   }
 
   async function exportIsData() {
-    pendingSave = true;
     persist();
-    const pdfBlobs = await collectPdfBlobs(note.pages);
+    const filename = `${safeFilename()}.is`;
+    const snapshot = note;
+    const view = { ...camera };
+    const pdfBlobs = await collectPdfBlobs(snapshot.pages);
     const payload = {
       format: 'ink-study-note',
       version: 2,
       savedAt: Date.now(),
       note: {
-        title: note.title,
-        pages: serializePages(note.pages),
-        pageIndex: note.pageIndex,
+        title: snapshot.title,
+        pages: serializePages(snapshot.pages),
+        pageIndex: snapshot.pageIndex,
       },
-      camera: { ...camera },
+      camera: view,
       pdfBlobs: Object.keys(pdfBlobs).length ? pdfBlobs : undefined,
     };
     return {
-      filename: `${safeFilename()}.is`,
+      filename,
       text: JSON.stringify(payload),
     };
   }
@@ -4162,7 +4249,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     await restorePdfBlobs(parsed?.pdfBlobs, normalized.pages);
 
     const nbId = library.notes.find(n => n.id === noteId)?.notebookId || library.notebooks[0].id;
-    pendingSave = true;
+    cancelInteraction();
     persist();
 
     const id = uid('note');

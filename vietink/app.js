@@ -1,4 +1,4 @@
-import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.35.3';
+import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.36.0';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -252,7 +252,9 @@ function renderState(next) {
     saveStatus.setAttribute('aria-label', message);
     saveStatus.dataset.state = next.saveError ? 'error' : next.saved ? 'saved' : 'saving';
   }
-  if (next.library) renderLibraryTree(next.library);
+  if (next.library && !$('library-panel').hidden && drawerTab === 'library') {
+    renderLibraryTree(next.library);
+  }
   if (!$('library-panel')?.hidden && drawerTab === 'toc') renderTocPanel?.();
   syncPaperPanel(next);
 
@@ -880,13 +882,17 @@ if ($('export-png')) {
   };
 }
 $('export-pdf').onclick = async () => {
+  const filename = `${editor.safeFilename()}.pdf`;
+  $('export-pdf').disabled = true;
   showToast('Đang tạo tệp PDF...');
   try {
     await editor.exportPdf();
     closeDocSheet();
-    showToast(`Đã tải xuống ${editor.safeFilename()}.pdf`);
+    showToast(`Đã tải xuống ${filename}`);
   } catch (err) {
     alert(err.message || String(err));
+  } finally {
+    $('export-pdf').disabled = false;
   }
 };
 if ($('print-pdf')) {
@@ -1313,6 +1319,7 @@ function setDrawerTab(tab) {
   $('library-toggle')?.setAttribute('aria-expanded', open && !isToc ? 'true' : 'false');
   $('toc-toggle')?.setAttribute('aria-expanded', open && isToc ? 'true' : 'false');
   if (isToc) renderTocPanel();
+  else if (open) renderLibraryTree(editor.getLibrary());
 }
 
 function openLibrary(tab = drawerTab) {
@@ -1436,6 +1443,9 @@ async function pumpPdfThumbQueue(session) {
     }
   } finally {
     pdfThumbRunning = false;
+    if (session !== pdfThumbSession && pendingPdf && pdfThumbQueue.length) {
+      pumpPdfThumbQueue(pdfThumbSession);
+    }
   }
 }
 
@@ -1451,6 +1461,7 @@ function buildPdfPreviewGrid(pdfInfo) {
   const canObserve = typeof IntersectionObserver === 'function';
   if (canObserve) {
     pdfPreviewObserver = new IntersectionObserver((entries) => {
+      if (session !== pdfThumbSession) return;
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         const card = entry.target;
@@ -1784,8 +1795,8 @@ const isFileHandles = new Map();
 
 async function saveIsFile(saveAs = false) {
   try {
-    const { filename, text } = await editor.exportIsData();
     const noteId = state?.noteId;
+    const { filename, text } = await editor.exportIsData();
     let handle = !saveAs && noteId ? isFileHandles.get(noteId) : null;
 
     if (typeof window.showSaveFilePicker === 'function') {
