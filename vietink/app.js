@@ -1,4 +1,6 @@
-import { createEditor, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.36.0';
+import { setupToolbar } from './toolbar.js?v=0.41.2';
+import { setupStudy } from './study.js?v=0.41.2';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.41.2';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -117,13 +119,14 @@ const brushes = {
   pen: { color: colors[0][0], width: 3, dashed: false },
   fountain: { color: colors[2][0], width: 6, dashed: false },
   pencil: { color: '#697884', width: 2, dashed: false },
-  marker: { color: '#f0b941', width: 6, dashed: false },
+  marker: { color: '#ffff00', width: 6, dashed: false },
 };
 const preferenceKey = 'ink-study-tools-v1';
 let mode = 'pen';
 let nib = 'pen';
 let recentColors = [];
 let palmRejection = false;
+let palmManual = false;
 let eraserSize = eraserSizes.initial;
 let shape = 'line';
 let openedPanel = null;
@@ -139,7 +142,14 @@ try {
   }
   for (const [kind, brush] of Object.entries(brushes)) {
     const saved = preferences?.brushes?.[kind];
-    if (typeof saved?.color === 'string' && /^#[0-9a-f]{6}$/i.test(saved.color)) brush.color = saved.color;
+    // Use the brighter default for existing profiles that still have the old marker yellow.
+    if (typeof saved?.color === 'string' && /^#[0-9a-f]{6}$/i.test(saved.color) &&
+        !(kind === 'marker' && (
+          (saved.color.toLowerCase() === '#f0b941' && !preferences.markerPaletteVersion) ||
+          (saved.color.toLowerCase() === '#ffef00' && preferences.markerPaletteVersion === 1)
+        ))) {
+      brush.color = saved.color;
+    }
     if (Number.isFinite(saved?.width)) brush.width = Math.min(20, Math.max(1, saved.width));
     if (typeof saved?.dashed === 'boolean') brush.dashed = saved.dashed;
   }
@@ -147,13 +157,14 @@ try {
     recentColors = preferences.recentColors.filter(color => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 6);
   }
   if (typeof preferences?.palmRejection === 'boolean') palmRejection = preferences.palmRejection;
+  palmManual = preferences?.palmManual === true;
 } catch {
   // Ignore storage errors
 }
 
 function savePreferences() {
   try {
-    localStorage.setItem(preferenceKey, JSON.stringify({ nib, brushes, eraserSize, recentColors, palmRejection }));
+    localStorage.setItem(preferenceKey, JSON.stringify({ nib, brushes, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2 }));
   } catch {
     // Ignore storage errors
   }
@@ -174,7 +185,7 @@ function renderGapBar(next) {
     const empty = document.createElement('span');
     empty.className = 'modal-hint';
     empty.style.margin = '0';
-    empty.textContent = 'Chưa có khoảng trống nào. Bấm giữ trên trang giấy PDF và kéo xuống để tạo khoảng viết.';
+    empty.textContent = 'Kéo xuống tại vị trí cần viết.';
     chips.append(empty);
     return;
   }
@@ -216,7 +227,10 @@ function syncPaperPanel(next) {
 }
 
 function renderState(next) {
+  const noteChanged = state && state.noteId !== next.noteId;
+  const switched = state && (noteChanged || state.pageIndex !== next.pageIndex);
   state = next;
+  if (noteChanged || ((switched || !next.hasBackground) && ['bg','bg-stretch'].includes(mode))) activate(nib);
   if (document.activeElement !== $('title') && $('title')) $('title').value = next.title;
   const dockTitle = $('dock-note-title');
   if (dockTitle) dockTitle.textContent = next.title || 'Ghi chú mới';
@@ -238,31 +252,43 @@ function renderState(next) {
     syncPalmUi(next.palmRejection);
   }
   const pageLabel = $('page-label');
-  if (pageLabel) pageLabel.textContent = `${next.pageIndex + 1} / ${next.pageCount}`;
+  if (pageLabel) {
+    pageLabel.textContent = (next.sheetIndex + 1) + ' / ' + next.sheetCount;
+    pageLabel.setAttribute('aria-label','Mở mục lục, trang '+(next.sheetIndex+1)+' trên '+next.sheetCount);
+  }
   const prevBtn = $('page-prev');
   const nextBtn = $('page-next');
-  if (prevBtn) prevBtn.disabled = next.pageIndex <= 0;
-  if (nextBtn) nextBtn.disabled = next.pageIndex >= next.pageCount - 1;
+  if (prevBtn) prevBtn.disabled = next.sheetIndex <= 0;
+  if (nextBtn) nextBtn.disabled = next.sheetIndex >= next.sheetCount - 1;
   const delPage = $('page-delete');
-  if (delPage) delPage.disabled = next.pageCount <= 1;
+  if (delPage) {
+    delPage.disabled = next.pageCount <= 1;
+    delPage.lastChild.textContent = next.groupSize > 1 ? 'Xóa cả nhóm PDF ('+next.groupSize+' trang)' : 'Xóa trang hiện tại';
+  }
   const saveStatus = $('save-status');
   if (saveStatus) {
-    const message = next.saved ? 'Đã lưu' : next.saveError ? 'Chưa lưu được' : 'Đang lưu';
+    const warning = $('save-warning');
+    warning.hidden = !next.saveError;
+    $('save-warning-message').textContent = next.conflict
+      ? 'Tab khác đã lưu thay đổi. Bản này chưa được lưu. Hãy tải bản sao trước khi mở lại.'
+      : 'Chưa lưu được trên thiết bị. Hãy tải bản sao để giữ bài.';
+    const message = next.saved ? 'Đã lưu trên thiết bị' : next.saveError ? 'Chưa lưu được' : 'Đang lưu';
+    $('dock-save-label').textContent = next.saved ? 'Đã lưu trên máy' : message;
+    $('doc-status').textContent = next.saved ? '✓ Đã tự lưu trên thiết bị này' : message;
     saveStatus.title = message;
     saveStatus.setAttribute('aria-label', message);
     saveStatus.dataset.state = next.saveError ? 'error' : next.saved ? 'saved' : 'saving';
   }
-  if (next.library && !$('library-panel').hidden && drawerTab === 'library') {
-    renderLibraryTree(next.library);
-  }
-  if (!$('library-panel')?.hidden && drawerTab === 'toc') renderTocPanel?.();
+  if (!$('library-panel')?.hidden) renderTocPanel();
   syncPaperPanel(next);
 
   const pdfGroup = $('doc-pdf-group');
   if (pdfGroup) pdfGroup.hidden = !next.hasBackground;
+  $('doc-gap-reset').hidden = !next.gaps?.length;
+  $('doc-pdf-clear').lastChild.textContent = next.groupSize > 1 ? 'Gỡ cả nhóm PDF ('+next.groupSize+' trang)' : 'Gỡ PDF';
   const gapTool = $('gap-tool');
   if (gapTool) {
-    gapTool.hidden = !next.hasBackground;
+    if (gapTool.hidden === next.hasBackground) gapTool.hidden = !next.hasBackground;
     gapTool.setAttribute('aria-pressed', mode === 'bg-stretch');
   }
   const gapDock = $('gap-dock');
@@ -275,6 +301,18 @@ function renderState(next) {
 
 // Inline Text Box Editor Overlay
 let activeTextEdit = null;
+const draftKey = 'ink-study-text-draft';
+function storeTextDraft() {
+  if (!activeTextEdit) return;
+  const { mark, origMark, zoom, isNew } = activeTextEdit;
+  const input = $('text-editor-input');
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify({
+      noteId: state.noteId, pageIndex: state.pageIndex, isNew, original: origMark,
+      mark: { ...mark, text: input.value, w: input.offsetWidth / zoom, h: input.offsetHeight / zoom },
+    }));
+  } catch { /* The user can still confirm the edit. */ }
+}
 
 function syncTextOverlayStyle() {
   if (!activeTextEdit) return;
@@ -291,6 +329,7 @@ function syncTextOverlayStyle() {
   $('text-bold-btn').setAttribute('aria-pressed', mark.bold ? 'true' : 'false');
   $('text-italic-btn').setAttribute('aria-pressed', mark.italic ? 'true' : 'false');
   if (/^#[0-9a-f]{6}$/i.test(mark.color || '')) $('text-color-input').value = mark.color;
+  storeTextDraft();
 }
 
 function commitTextOverlay() {
@@ -298,12 +337,14 @@ function commitTextOverlay() {
   const overlay = $('text-editor-overlay');
   const input = $('text-editor-input');
   const { mark, origMark, zoom } = activeTextEdit;
+  const w = Math.max(60, input.offsetWidth / zoom);
+  const h = Math.max(24, input.offsetHeight / zoom);
   activeTextEdit = null;
   overlay.hidden = true;
+  try { sessionStorage.removeItem(draftKey); } catch { /* unavailable */ }
   editor.finishTextEdit(origMark, {
     text: input.value,
-    w: Math.max(60, input.offsetWidth / zoom),
-    h: Math.max(24, input.offsetHeight / zoom),
+    w, h,
     fontSize: mark.fontSize,
     bold: mark.bold,
     italic: mark.italic,
@@ -319,11 +360,13 @@ function openTextOverlay(mark, rect) {
   activeTextEdit = {
     origMark: mark,
     mark: { ...mark },
+    isNew: rect.isNew,
     zoom: rect.zoom || 1,
   };
-  overlay.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 140))}px`;
-  overlay.style.top = `${Math.max(54, Math.min(rect.top, window.innerHeight - 100))}px`;
-  input.style.width = `${Math.max(110, rect.width)}px`;
+  const fieldWidth = Math.min(window.innerWidth - 16, Math.max(90, rect.width));
+  overlay.style.left = Math.max(8, Math.min(rect.left, innerWidth - Math.max(254, fieldWidth) - 8)) + 'px';
+  overlay.style.top = Math.max(62, Math.min(rect.top, innerHeight - 112)) + 'px';
+  input.style.width = fieldWidth + 'px';
   input.value = mark.text || '';
   overlay.hidden = false;
   syncTextOverlayStyle();
@@ -366,6 +409,14 @@ if ($('text-done-btn')) $('text-done-btn').onclick = commitTextOverlay;
 if ($('text-editor-input')) {
   $('text-editor-input').addEventListener('input', syncTextOverlayStyle);
   $('text-editor-input').addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      commitTextOverlay();
+      saveIsFile();
+      return;
+    }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       commitTextOverlay();
@@ -399,7 +450,9 @@ function syncPalmUi(enabled, revealDock = false) {
   }
 }
 
+const initial = await openLibraryState();
 const editor = createEditor(canvas, {
+  initial,
   onChange: renderState,
   onEditText: openTextOverlay,
   onPalmAutoEnabled: () => {
@@ -412,7 +465,7 @@ const editor = createEditor(canvas, {
     showToast(`Đã nắn thành ${label}`, 1600);
   },
 });
-editor.setPalmRejection?.(palmRejection);
+editor.setPalmRejection(palmRejection, palmManual);
 syncPalmUi(palmRejection);
 
 function activate(next) {
@@ -440,12 +493,12 @@ function activate(next) {
   const shapeIcon = shapeStroke === 'dashed' && (shape === 'line' || shape === 'arrow') ? `${shape}_dashed` : shape;
   if (shapeSvg) shapeSvg.outerHTML = icon(shapeActive ? shapeIcon : 'shapes');
   const more = $('more-options');
-  const actionIcon = mode === 'pan' ? 'hand' : 'more';
+  const actionIcon = mode === 'pan' ? 'hand' : mode === 'laser' ? 'laser' : 'plus';
   const moreSvg = more?.querySelector('svg');
   if (moreSvg) moreSvg.outerHTML = icon(actionIcon);
   const moreLabel = more?.querySelector('span');
   if (moreLabel) moreLabel.textContent = mode === 'pan' ? 'Di chuyển' : 'Thêm';
-  if (more) more.setAttribute('aria-pressed', actionIcon !== 'more');
+  if (more) more.setAttribute('aria-pressed', actionIcon !== 'plus');
   updateBrush();
   if (Object.hasOwn(shapeNames, next)) applyShapeStyle();
 }
@@ -461,7 +514,7 @@ function updateBrush() {
   const rgb = Number.parseInt(brush.color.slice(1), 16);
   const brightness = 0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255);
   penButton.toggleAttribute('data-light-ink', brightness > 173);
-  $('pen-label').textContent = nibNames[nib];
+  if ($('pen-label').textContent !== nibNames[nib]) $('pen-label').textContent = nibNames[nib];
   $('stroke-width').value = brush.width;
   $('stroke-size').value = `${brush.width} px`;
   $('dashed').checked = brush.dashed;
@@ -526,7 +579,6 @@ function renderRecent() {
   }
 }
 
-addSwatches($('quick-colors'), colors.slice(0, 6));
 addSwatches($('swatches'), colors);
 renderRecent();
 const custom = document.createElement('label');
@@ -629,7 +681,7 @@ function closePanel(restoreFocus = false) {
 function positionPanel() {
   if (!openedPanel) return;
   const { button, panel } = openedPanel;
-  const narrow = window.innerWidth < 720;
+  const narrow = window.innerWidth <= 720;
   document.body.classList.toggle('sheet-open', narrow);
   const bd3 = $('sheet-backdrop');
   if (bd3) { bd3.hidden = !narrow; bd3.style.pointerEvents = narrow ? 'auto' : 'none'; }
@@ -704,13 +756,33 @@ for (const button of all('[data-nib]')) {
     savePreferences();
   };
 }
-for (const button of all('[data-shape]')) {
+const shapeLabels = ['Thẳng','Nét đứt','Mũi tên','Mũi tên đứt','Tròn','Elip','Vuông','Chữ nhật','Bình hành','Hình thoi','Tam giác','Tam giác vuông','Hình hộp','Hình trụ','Hình nón','Hình cầu','Tứ diện','Hình chóp','Lăng trụ'];
+const shapeCells = all('[data-shape]');
+shapeCells.forEach((cell,i)=>{
+  cell.dataset.family = spatialShapes.has(cell.dataset.shape) ? 'solid' :
+    ['line','arrow'].includes(cell.dataset.shape) ? 'lines' : 'flat';
+  const label = document.createElement('span');
+  label.textContent = shapeLabels[i];
+  cell.append(label);
+});
+function pickFamily(family) {
+  for (const b of all('#shape-groups button')) b.setAttribute('aria-pressed', b.dataset.group === family);
+  for (const cell of shapeCells) cell.hidden = cell.dataset.family !== family;
+  document.querySelector('.shape-hint').hidden = family !== 'solid';
+  document.querySelector('.fill-row').hidden = family === 'lines';
+}
+for(const b of all('#shape-groups button')) b.onclick = () => pickFamily(b.dataset.group);
+pickFamily('lines');
+$('choose-fill').onclick = openBucketColorPicker;
+for(const key of ['snap','labels']) {
+  const box = $('shape-'+key);
+  box.onchange=()=>editor.drawing[key]=box.checked;
+}
+for (const button of shapeCells) {
   button.onclick = () => {
     shape = button.dataset.shape;
     if (button.dataset.stroke) {
       shapeStroke = button.dataset.stroke;
-    } else if (spatialShapes.has(shape)) {
-      shapeStroke = 'solid';
     } else {
       shapeStroke = 'solid';
     }
@@ -719,6 +791,7 @@ for (const button of all('[data-shape]')) {
     }
     applyShapeStyle();
     activate(shape);
+    closePanel();
   };
 }
 
@@ -869,12 +942,14 @@ if ($('title')) $('title').onkeydown = (event) => { if (event.key === 'Enter') e
 
 $('new').onclick = () => {
   editor.newNote(state?.notebookId);
+  activate(nib);
   closeDocSheet();
 };
 if ($('export-png')) {
   $('export-png').onclick = async () => {
     try {
       await editor.exportPng();
+      closeDocSheet();
       showToast('Đã tải xuống ảnh PNG');
     } catch (err) {
       alert(err.message || String(err));
@@ -886,7 +961,7 @@ $('export-pdf').onclick = async () => {
   $('export-pdf').disabled = true;
   showToast('Đang tạo tệp PDF...');
   try {
-    await editor.exportPdf();
+    await editor.exportPdf({ a4: $('pdf-a4').checked });
     closeDocSheet();
     showToast(`Đã tải xuống ${filename}`);
   } catch (err) {
@@ -933,12 +1008,13 @@ if ($('sel-width-up')) {
     editor.restyleSelection?.({ width: selWidth });
   };
 }
-$('page-prev').onclick = () => editor.goToPage(state.pageIndex - 1);
-$('page-next').onclick = () => editor.goToPage(state.pageIndex + 1);
+$('page-prev').onclick = () => editor.jumpToPageNumber(state.sheetIndex);
+$('page-next').onclick = () => editor.jumpToPageNumber(state.sheetIndex + 2);
 $('page-add').onclick = () => editor.addPage(true);
 $('page-delete').onclick = () => {
   if (state.pageCount <= 1) return;
-  if (confirm('Xóa trang hiện tại?')) {
+  const question = state.groupSize > 1 ? 'Xóa cả nhóm '+state.groupSize+' trang PDF và nét viết trên nhóm này?' : 'Xóa trang hiện tại?';
+  if (confirm(question)) {
     editor.deletePage();
     closeDocSheet();
   }
@@ -993,6 +1069,7 @@ if ($('paste-image')) $('paste-image').onclick = pasteFromClipboardApi;
 if ($('more-paste-image')) $('more-paste-image').onclick = pasteFromClipboardApi;
 
 document.addEventListener('paste', async (event) => {
+  if (document.querySelector('#study[open], #toolbar-settings[open]')) return;
   const target = event.target;
   if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return;
   const cd = event.clipboardData;
@@ -1041,12 +1118,14 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (document.querySelector('#study[open]')) return;
+  if (event.key !== 'Escape' && (!$('pdf-modal').hidden || !$('install-guide').hidden)) return;
   if (event.key === 'Escape') {
     if (!$('pdf-modal').hidden) { closePdfModal(); return; }
     if (!$('install-guide').hidden) { closeInstallGuide(); return; }
     if (!$('library-panel').hidden) {
       closeLibrary();
-      $('library-toggle').focus();
+      $('toc-toggle').offsetWidth ? $('toc-toggle').focus() : $('page-label').focus();
       return;
     }
     if (!$('doc-sheet').hidden) { closeDocSheet(); return; }
@@ -1082,104 +1161,6 @@ document.addEventListener('keydown', (event) => {
   if (key === 'l') activate('laser');
 });
 
-function formatUpdated(ts) {
-  if (!ts) return '';
-  try {
-    return new Date(ts).toLocaleString('vi-VN', {
-      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-    });
-  } catch {
-    return '';
-  }
-}
-
-function renderLibraryTree(library) {
-  const tree = $('library-tree');
-  if (!tree || !library) return;
-  tree.textContent = '';
-  for (const notebook of library.notebooks) {
-    const block = document.createElement('section');
-    block.className = 'notebook-block';
-    block.dataset.notebookId = notebook.id;
-
-    const head = document.createElement('div');
-    head.className = 'notebook-head';
-    const nameInput = document.createElement('input');
-    nameInput.className = 'notebook-name';
-    nameInput.value = notebook.name;
-    nameInput.title = 'Đổi tên sổ';
-    nameInput.setAttribute('aria-label', 'Tên sổ tay');
-    nameInput.onchange = () => {
-      if (!editor.renameNotebook(notebook.id, nameInput.value)) nameInput.value = notebook.name;
-    };
-    const addNoteBtn = document.createElement('button');
-    addNoteBtn.type = 'button';
-    addNoteBtn.className = 'tool icon-only notebook-add-note';
-    addNoteBtn.title = `Tạo ghi chú mới trong "${notebook.name}"`;
-    addNoteBtn.setAttribute('aria-label', 'Tạo ghi chú mới trong sổ này');
-    addNoteBtn.innerHTML = icon('plus');
-    addNoteBtn.onclick = () => {
-      editor.newNote(notebook.id);
-    };
-    const delNb = document.createElement('button');
-    delNb.type = 'button';
-    delNb.className = 'tool icon-only notebook-delete';
-    delNb.title = 'Xóa sổ (cần còn sổ khác và ghi chú)';
-    delNb.setAttribute('aria-label', 'Xóa sổ');
-    delNb.innerHTML = icon('trash');
-    delNb.onclick = () => {
-      if (!confirm(`Xóa sổ "${notebook.name}" và mọi ghi chú trong sổ?`)) return;
-      if (!editor.deleteNotebook(notebook.id)) alert('Không xóa được. Cần còn ít nhất một sổ và một ghi chú.');
-    };
-    head.append(nameInput, addNoteBtn, delNb);
-
-    const list = document.createElement('div');
-    list.className = 'notebook-notes';
-    const notes = library.notes.filter(n => n.notebookId === notebook.id);
-    if (!notes.length) {
-      const empty = document.createElement('div');
-      empty.className = 'note-item-meta';
-      empty.style.padding = '.45rem';
-      empty.textContent = 'Chưa có ghi chú';
-      list.append(empty);
-    }
-    for (const note of notes) {
-      const row = document.createElement('div');
-      row.className = 'note-item';
-      row.setAttribute('role', 'treeitem');
-      if (note.active) row.setAttribute('aria-current', 'page');
-      const body = document.createElement('button');
-      body.type = 'button';
-      body.className = 'note-item-body';
-      body.style.cssText = 'border:0;background:transparent;text-align:left;width:100%;padding:0;cursor:pointer;color:inherit';
-      body.innerHTML = `<span class="note-item-title"></span><span class="note-item-meta"></span>`;
-      body.querySelector('.note-item-title').textContent = note.title || 'Không tiêu đề';
-      body.querySelector('.note-item-meta').textContent = `${note.pageCount || 1} trang · ${formatUpdated(note.updatedAt)}`;
-      body.onclick = () => {
-        editor.openNote(note.id);
-        closeLibrary();
-      };
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'tool icon-only note-delete';
-      del.title = 'Xóa ghi chú';
-      del.setAttribute('aria-label', 'Xóa ghi chú');
-      del.innerHTML = icon('trash');
-      del.onclick = (event) => {
-        event.stopPropagation();
-        if (!confirm(`Xóa ghi chú "${note.title}"?`)) return;
-        if (!editor.deleteNote(note.id)) alert('Cần giữ lại ít nhất một ghi chú.');
-      };
-      row.append(body, del);
-      list.append(row);
-    }
-
-    block.append(head, list);
-    tree.append(block);
-  }
-}
-
-let drawerTab = 'library';
 let tocThumbObserver = null;
 
 function ensureTocThumbObserver() {
@@ -1254,20 +1235,21 @@ function renderTocPanel() {
   const jumpInput = $('toc-jump-input');
 
   if (jumpInput) {
-    const maxN = toc.pdfLayers?.length
-      ? Math.max(...toc.pdfLayers.map(l => l.pdfPage), toc.pdfLayers.length)
-      : toc.pages.length;
-    jumpInput.max = String(Math.max(1, maxN));
+    jumpInput.max = String(state.sheetCount);
   }
 
   if (pagesHost) {
     pagesHost.textContent = '';
+    let firstSheet = 1;
     for (const p of toc.pages) {
+      const start = firstSheet;
+      firstSheet += p.pdfPageCount || 1;
       const meta = p.hasPdf
         ? `PDF${p.pdfPageCount > 1 ? ` · ${p.pdfPageCount} tr` : ''}`
         : (p.markCount ? `${p.markCount} nét` : 'Trống');
-      pagesHost.append(makeTocItem(`Trang ${p.number}`, meta, p.active, 0, () => {
-        editor.goToPage(p.index);
+      const title = p.pdfPageCount > 1 ? 'Trang '+start+'–'+(firstSheet-1) : 'Trang '+start;
+      pagesHost.append(makeTocItem(title, meta, p.active, 0, () => {
+        editor.jumpToPageNumber(start);
         if (window.innerWidth <= 720) closeLibrary();
         else renderTocPanel();
       }, { thumbPageIndex: p.index, snippet: p.snippet }));
@@ -1282,7 +1264,7 @@ function renderTocPanel() {
       const meta = item.pageNumber ? `Tr.${item.pageNumber}` : '';
       outlineHost.append(makeTocItem(item.title || 'Mục lục', meta, false, item.level || 0, () => {
         if (!item.pageNumber) return;
-        const ok = editor.jumpToPageNumber?.(item.pageNumber);
+        const ok = editor.jumpToOriginalPdfPage(item.pageNumber);
         if (!ok) {
           showToast(`Trang PDF ${item.pageNumber} chưa được chèn vào ghi chú này`, 2400);
           return;
@@ -1297,8 +1279,9 @@ function renderTocPanel() {
     const layers = toc.pdfLayers || [];
     pdfSec.hidden = layers.length === 0;
     pdfHost.textContent = '';
+    const first = toc.pages.slice(0,toc.activePageIndex).reduce((n,p)=>n+(p.pdfPageCount||1),1);
     for (const layer of layers) {
-      pdfHost.append(makeTocItem(`PDF · Trang ${layer.pdfPage}`, `#${layer.index + 1}`, layer.active, 0, () => {
+      pdfHost.append(makeTocItem('Trang '+(first+layer.index), 'PDF gốc · '+layer.pdfPage, layer.active, 0, () => {
         editor.goToPdfLayer?.(layer.index);
         if (window.innerWidth <= 720) closeLibrary();
         else renderTocPanel();
@@ -1307,27 +1290,14 @@ function renderTocPanel() {
   }
 }
 
-function setDrawerTab(tab) {
-  drawerTab = tab === 'toc' ? 'toc' : 'library';
-  const isToc = drawerTab === 'toc';
-  if ($('drawer-title')) $('drawer-title').textContent = isToc ? 'Mục lục trang' : 'Sổ tay';
-  if ($('drawer-tab-library')) $('drawer-tab-library').setAttribute('aria-selected', isToc ? 'false' : 'true');
-  if ($('drawer-tab-toc')) $('drawer-tab-toc').setAttribute('aria-selected', isToc ? 'true' : 'false');
-  if ($('library-view')) $('library-view').hidden = isToc;
-  if ($('toc-view')) $('toc-view').hidden = !isToc;
-  const open = !$('library-panel').hidden;
-  $('library-toggle')?.setAttribute('aria-expanded', open && !isToc ? 'true' : 'false');
-  $('toc-toggle')?.setAttribute('aria-expanded', open && isToc ? 'true' : 'false');
-  if (isToc) renderTocPanel();
-  else if (open) renderLibraryTree(editor.getLibrary());
-}
-
-function openLibrary(tab = drawerTab) {
+function openLibrary() {
   closePanel();
   closeDocSheet();
   $('library-panel').hidden = false;
   $('library-panel').style.pointerEvents = 'auto';
-  setDrawerTab(tab);
+  $('drawer-title').textContent = 'Mục lục trang';
+  $('toc-toggle').setAttribute('aria-expanded','true');
+  renderTocPanel();
   if (!$('library-backdrop')) {
     const backdrop = document.createElement('button');
     backdrop.id = 'library-backdrop';
@@ -1351,21 +1321,15 @@ function closeLibrary() {
   if ($('doc-sheet')?.hidden !== false) document.body.classList.remove('sheet-open');
 }
 
-$('library-toggle').onclick = () => {
-  if ($('library-panel').hidden || drawerTab !== 'library') openLibrary('library');
-  else closeLibrary();
-};
 if ($('toc-toggle')) {
   $('toc-toggle').onclick = () => {
-    if ($('library-panel').hidden || drawerTab !== 'toc') openLibrary('toc');
+    if ($('library-panel').hidden) openLibrary();
     else closeLibrary();
   };
 }
 if ($('page-label')) {
-  $('page-label').onclick = () => openLibrary('toc');
+  $('page-label').onclick = openLibrary;
 }
-if ($('drawer-tab-library')) $('drawer-tab-library').onclick = () => setDrawerTab('library');
-if ($('drawer-tab-toc')) $('drawer-tab-toc').onclick = () => setDrawerTab('toc');
 if ($('toc-add-page')) {
   $('toc-add-page').onclick = () => {
     editor.addPage(true);
@@ -1387,17 +1351,10 @@ if ($('toc-jump-form')) {
   };
 }
 $('library-close').onclick = closeLibrary;
-$('notebook-add').onclick = () => {
-  const name = prompt('Tên sổ tay mới', 'Sổ mới');
-  if (name === null) return;
-  editor.createNotebook(name);
-};
-$('note-add').onclick = () => {
-  editor.newNote(state?.notebookId);
-};
-
 // PDF Page Selection Import Flow
 let pendingPdf = null;
+let importJob = null;
+let pdfRequest = 0;
 let pdfPickAll = false;
 let pdfPreviewObserver = null;
 let pdfThumbQueue = [];
@@ -1500,7 +1457,7 @@ function buildPdfPreviewGrid(pdfInfo) {
 
     card.append(cv, check, lbl);
     card.onclick = () => {
-      if (!pendingPdf) return;
+      if (!pendingPdf || importJob) return;
       const current = new Set(updatePdfCountPreview() || []);
       if (current.has(n)) current.delete(n);
       else current.add(n);
@@ -1529,7 +1486,7 @@ function updatePdfCountPreview() {
     : parsePageSelection(input.value, pendingPdf.numPages);
   countEl.value = `${pages.length} trang`;
   countEl.textContent = `${pages.length} trang`;
-  confirmBtn.disabled = pages.length === 0;
+  confirmBtn.disabled = Boolean(importJob) || pages.length === 0;
   syncPdfPreviewSelection(new Set(pages));
   return pages;
 }
@@ -1543,6 +1500,11 @@ function setPdfMode(allPages) {
 }
 
 function closePdfModal() {
+  ++pdfRequest;
+  importJob?.abort();
+  importJob = null;
+  if (pendingPdf) pendingPdf.pdf.destroy().catch(() => {});
+  for (const id of ['pdf-mode-all', 'pdf-mode-range', 'pdf-pages-input', 'pdf-target-select']) $(id).disabled = false;
   if (pdfPreviewObserver) pdfPreviewObserver.disconnect();
   pdfThumbQueue = [];
   pdfThumbSession++;
@@ -1562,15 +1524,22 @@ $('pdf-pages-input').oninput = updatePdfCountPreview;
 $('pdf-modal-close').onclick = closePdfModal;
 $('pdf-modal-cancel').onclick = closePdfModal;
 
+$('more-image').onclick = () => { closePanel(); $('insert-image').click(); };
+$('more-pdf').onclick = () => { closePanel(); $('import-pdf').click(); };
 $('import-pdf').onclick = () => {
   closeDocSheet();
+  $('pdf-target-select').value = 'new-note';
   $('pdf-input').click();
 };
 
 async function openPdfFileForSelection(file) {
   if (!file) return;
+  if (importJob) return;
+  closePdfModal();
+  const request = pdfRequest;
   try {
     const info = await editor.inspectPdfFile(file);
+    if (request !== pdfRequest) { info.pdf.destroy().catch(() => {}); return; }
     pendingPdf = info;
     $('pdf-meta').textContent = `${info.name}.pdf · Tổng cộng ${info.numPages} trang`;
     const defaultEnd = Math.min(info.numPages, 15);
@@ -1592,25 +1561,37 @@ $('pdf-input').onchange = async (event) => {
 };
 
 $('pdf-modal-confirm').onclick = async () => {
-  if (!pendingPdf) return;
+  if (!pendingPdf || importJob) return;
   const pages = updatePdfCountPreview();
   if (!pages?.length) return;
   const target = $('pdf-target-select').value;
+  const job = new AbortController();
+  importJob = job;
+  for (const id of ['pdf-mode-all', 'pdf-mode-range', 'pdf-pages-input', 'pdf-target-select']) $(id).disabled = true;
   $('pdf-modal-confirm').disabled = true;
   $('pdf-progress').hidden = false;
   try {
     await editor.importPdfPages(pendingPdf.pdf, pendingPdf.name, pages, {
       target,
       buffer: pendingPdf.buffer,
+      signal: job.signal,
       onProgress: (done, total, pageNum) => {
         const pct = Math.round((done / total) * 100);
         $('pdf-progress-fill').style.width = `${pct}%`;
         $('pdf-progress-text').textContent = `Đang xử lý trang ${pageNum} (${done}/${total})...`;
       },
     });
+    if (job.signal.aborted) return;
+    pendingPdf = null; // The editor now owns the PDF document.
+    importJob = null;
     closePdfModal();
-    activate('bg-stretch');
+    activate(nib);
+    editor.goToPdfLayer(0);
+    showToast('Đã chèn PDF. Bạn có thể viết ngay.');
   } catch (err) {
+    if (job.signal.aborted) return;
+    importJob = null;
+    for (const id of ['pdf-mode-all', 'pdf-mode-range', 'pdf-pages-input', 'pdf-target-select']) $(id).disabled = false;
     $('pdf-modal-confirm').disabled = false;
     $('pdf-progress').hidden = true;
     alert(err.message || String(err));
@@ -1643,7 +1624,7 @@ if ($('doc-gap-reset')) $('doc-gap-reset').onclick = () => {
   }
 };
 if ($('doc-pdf-clear')) $('doc-pdf-clear').onclick = () => {
-  if (confirm('Gỡ nền PDF?')) {
+  if (confirm(state.groupSize > 1 ? 'Gỡ nền của cả '+state.groupSize+' trang PDF? Nét viết sẽ được giữ lại.' : 'Gỡ nền PDF?')) {
     editor.clearBackground();
     closeDocSheet();
   }
@@ -1653,7 +1634,9 @@ if ($('doc-pdf-clear')) $('doc-pdf-clear').onclick = () => {
 function openDocSheet() {
   closePanel();
   closeLibrary();
+  for (const section of all('#doc-sheet details')) section.open = false;
   $('doc-sheet').hidden = false;
+  $('doc-sheet').scrollTop = 0;
   $('doc-sheet').style.pointerEvents = 'auto';
   const bd = $('sheet-backdrop');
   if (bd) { bd.hidden = false; bd.style.pointerEvents = 'auto'; }
@@ -1672,6 +1655,9 @@ $('doc-menu').onclick = () => {
   else closeDocSheet();
 };
 if ($('dock-note-btn')) $('dock-note-btn').onclick = openDocSheet;
+for(const section of all('.doc-fold')) section.ontoggle=()=>{
+  if(section.open) section.scrollIntoView({block:'nearest'});
+};
 $('doc-close').onclick = closeDocSheet;
 $('sheet-backdrop').onclick = () => {
   closeDocSheet();
@@ -1705,27 +1691,41 @@ if ($('backup-export')) {
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      const day = new Date().toISOString().slice(0, 10);
+      const now = new Date();
+      const day = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       link.download = `InkStudy-backup-${day}.json`;
       link.href = url;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       showToast('Đã tải bản sao lưu (.json)');
+      return true;
     } catch (err) {
       alert(err.message || String(err));
+      return false;
     }
   };
 }
+$('save-rescue').onclick = () => {
+  commitTextOverlay();
+  $('backup-export').click();
+};
 if ($('backup-import')) $('backup-import').onclick = () => $('backup-input').click();
 if ($('backup-input')) {
   $('backup-input').onchange = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!confirm('Khôi phục dữ liệu từ bản sao lưu này? Danh sách sổ tay hiện tại sẽ được thay thế.')) return;
-    try {
-      const text = await file.text();
-      await editor.importBackup(text);
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (data?.version !== 1 || !data.notebooks?.length || !data.notes?.length) throw new Error('Bản sao lưu không hợp lệ.');
+    const merge = $('restore-mode').value === 'merge';
+    const summary = data.notebooks.length + ' sổ, ' + data.notes.length + ' ghi chú.';
+    if (!confirm(summary + (merge ? ' Thêm vào thư viện và giữ bài hiện có?' : ' Thay toàn bộ thư viện? Một bản sao hiện tại sẽ được tải xuống trước.'))) return;
+    if (!merge) {
+      if (!await $('backup-export').onclick()) return;
+    }
+    await editor.importBackup(text, merge);
       closeDocSheet();
       alert('Đã khôi phục dữ liệu thành công.');
     } catch (err) {
@@ -1743,6 +1743,7 @@ $('toolbar-collapse').onclick = () => {
 const palm = $('palm-reject');
 if (palm) {
   palm.onchange = () => {
+    palmManual = true;
     syncPalmUi(palm.checked, true);
     editor.setPalmRejection?.(palmRejection);
     savePreferences();
@@ -1750,6 +1751,7 @@ if (palm) {
 }
 if ($('palm-dock-btn')) {
   $('palm-dock-btn').onclick = () => {
+    palmManual = true;
     const next = !palmRejection;
     syncPalmUi(next, true);
     editor.setPalmRejection?.(next);
@@ -1793,10 +1795,10 @@ function showToast(message, duration = 2600) {
 // .is Temporary Editable Note File (Save & Resume Editing)
 const isFileHandles = new Map();
 
-async function saveIsFile(saveAs = false) {
+async function saveIsFile(saveAs = false, share = false) {
   try {
     const noteId = state?.noteId;
-    const { filename, text } = await editor.exportIsData();
+    const { filename, text } = await editor.exportIsData({ share });
     let handle = !saveAs && noteId ? isFileHandles.get(noteId) : null;
 
     if (typeof window.showSaveFilePicker === 'function') {
@@ -1809,7 +1811,7 @@ async function saveIsFile(saveAs = false) {
               accept: { 'application/x-ink-study': ['.is'] },
             }],
           });
-          if (noteId && handle) isFileHandles.set(noteId, handle);
+          if (!share && noteId && handle) isFileHandles.set(noteId, handle);
         } catch (err) {
           if (err?.name === 'AbortError') return;
           handle = null;
@@ -1844,6 +1846,7 @@ async function openIsFromFile(file, handle = null) {
   try {
     const text = await file.text();
     const entry = await editor.importIsFile(text, file.name);
+    study.close();
     if (handle && entry?.id) isFileHandles.set(entry.id, handle);
     closeDocSheet();
     showToast(`Đã mở "${entry.title}" — tiếp tục viết và sửa!`);
@@ -1852,6 +1855,7 @@ async function openIsFromFile(file, handle = null) {
   }
 }
 
+$('share-is-btn').onclick = () => saveIsFile(true, true);
 if ($('save-is-btn')) $('save-is-btn').onclick = () => saveIsFile(false);
 if ($('dock-save-is')) $('dock-save-is').onclick = () => saveIsFile(false);
 if ($('open-is-btn')) {
@@ -1906,6 +1910,7 @@ document.addEventListener('drop', async (e) => {
   e.preventDefault();
   dragDepth = 0;
   document.body.classList.remove('drag-over');
+  if (document.querySelector('#study[open]')) return;
   const file = e.dataTransfer.files[0];
   const lower = (file.name || '').toLowerCase();
   if (lower.endsWith('.is')) {
@@ -1933,6 +1938,17 @@ window.addEventListener('ink-open-external-is', async (e) => {
     alert(err.message || String(err));
   }
 });
+setupToolbar({
+  $, icon, colors, addSwatches, getInk: () => brushes[nib].color, setColor, showToast,
+  closeMenus() { commitTextOverlay(); closePanel(); closeDocSheet(); closeLibrary(); },
+  openPanel: openFloatingPanel,
+});
+
+const study = setupStudy(editor, { activate, showToast,
+  dismissMenus() { commitTextOverlay(); closePanel(); closeDocSheet(); closeLibrary(); },
+});
+window.inkStudyReady = true;
+window.dispatchEvent(new Event('ink-study-ready'));
 
 // PWA File Handling API: open .is directly from Windows Explorer when installed
 if ('launchQueue' in window && typeof window.launchQueue.setConsumer === 'function') {
@@ -1953,9 +1969,21 @@ try {
   updateBucketUI?.();
   activate(nib);
   renderState(editor.getState());
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(draftKey));
+    if (draft?.noteId === state.noteId && draft.pageIndex === state.pageIndex && draft.mark?.text?.trim()) {
+      editor.restoreTextDraft(draft);
+      sessionStorage.removeItem(draftKey);
+    }
+  } catch { /* Ignore malformed drafts. */ }
   const params = new URLSearchParams(location.search);
+  if (params.get('action') !== 'new' && params.get('launchIs') !== '1') study.home();
   if (params.get('action') === 'new') {
+    commitTextOverlay();
     editor.newNote(state?.notebookId);
+    const clean = new URL(location.href);
+    clean.searchParams.delete('action');
+    history.replaceState(null, '', clean.href);
   }
   if (params.get('launchIs') === '1') {
     fetch('./__launch_is.json', { cache: 'no-store' })

@@ -1,20 +1,40 @@
-# Ink Study trên Web, Windows & Điện thoại
+# Ink Study · Bản web 0.41.2
 
-Ứng dụng ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập đa nền tảng (thuần HTML/CSS/JS + PWA, không cần backend hay build step).
+Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng dụng web (PWA). Sổ và ghi chú được lưu trong trình duyệt trên thiết bị đang dùng. Đưa mã lên GitHub chỉ cập nhật ứng dụng. Muốn chuyển bài giữa các máy, hãy xuất tệp ghi chú hoặc bản sao lưu.
 
-## Tính năng nổi bật
-- **Viết & vẽ mượt (60–120Hz)**: Bút bi, bút mực cảm ứng lực nhấn, bút chì, dạ quang; tối ưu bộ nhớ đệm khung hình tĩnh (`sceneCache`) và culling theo vùng nhìn.
-- **Hình học phẳng & không gian chuẩn nét khuất**: Hình hộp, hình trụ, hình nón, hình cầu, tứ diện, hình chóp tứ giác, lăng trụ tam giác — **cạnh thấy vẽ nét liền, cạnh khuất vẽ nét đứt rõ ràng** (hỗ trợ tô màu xô).
-- **Tùy chỉnh giấy & màu sắc**: Chọn kiểu giấy (Kẻ ngang, Ô ly, Chấm bi, Giấy trắng) cùng bảng màu nền giấy (trắng, kem, bảng xanh, nền tối...) và màu đường kẻ tùy ý.
-- **Chèn PDF chọn trang & xóa từng khoảng chèn**: Chọn khoảng trang cần chèn (VD `1-5, 8, 10-12`), kéo tách dòng để lấy chỗ viết và **bấm `✕` để xóa riêng từng khoảng** (hoặc kéo mép để chỉnh lại độ rộng, hỗ trợ Ctrl+Z).
-- **Sao lưu & Xuất bản**: Xuất PNG, xuất PDF/In, sao lưu/khôi phục toàn bộ sổ tay dạng `.json`.
+## Bắt đầu học
 
-## Xuất bản Web & Cài làm App tải về (Windows / Android / iOS)
-1. **Chạy cục bộ hoặc đưa lên Web**:
-   - Thư mục `vietink/` là web tĩnh hoàn chỉnh — có thể tải trực tiếp lên **GitHub Pages**, **Cloudflare Pages**, **Netlify** hoặc **Vercel** (không cần build).
-2. **Cài thành App trên Windows & Điện thoại (PWA)**:
-   - **Windows (Edge / Chrome)**: Mở trang web → bấm biểu tượng **Cài đặt ứng dụng** trên thanh địa chỉ (hoặc trong menu ☰ → *Cài App*) → chạy như phần mềm Windows độc lập, hỗ trợ mở khi mất mạng.
-   - **Android (Chrome)**: Mở menu `⋮ → Cài đặt ứng dụng / Thêm vào màn hình chính`.
-   - **iOS (Safari)**: Mở nút `Chia sẻ → Thêm vào Màn hình chính`.
-3. **Đóng gói file cài đặt `.msix` (Windows) / `.apk` (Android)**:
-   - Sau khi đưa `vietink/` lên HTTPS, nhập URL vào [PWABuilder](https://www.pwabuilder.com/) để tạo gói cài đặt `.msix` (Windows) và `.apk/.aab` (Android) trực tiếp từ `manifest.webmanifest` và `sw.js` đã cấu hình sẵn.
+- Từ **Thư viện học tập**, chọn sổ rồi chạm thẻ ghi chú. Chọn **Tiếp tục học** để trở lại bài đang mở. Bấm biểu tượng sổ trên thanh công cụ để về thư viện.
+- Dùng **⋯** trên sổ hoặc ghi chú để đổi tên hay xóa. Khi xóa sổ, các ghi chú trong sổ được chuyển vào **Thùng rác**. Có thể khôi phục từng ghi chú. Khi xóa sổ cuối cùng, ứng dụng tạo một sổ trống thay thế.
+- Thùng rác nằm ở màn hình danh sách sổ. Mỗi ghi chú hiện thời điểm hết hạn sau 7 ngày. Nếu ứng dụng đang đóng, ghi chú quá hạn được dọn khi mở lại. Có thể xóa vĩnh viễn từng mục hoặc dọn sạch sau khi xác nhận.
+- Gõ từ khóa có dấu hoặc không dấu để tìm tên sổ, tiêu đề, thẻ hoặc văn bản đã gõ. Chọn **⋯ → Phân loại** để gán môn và chương rồi dùng **Bộ lọc** trong sổ.
+
+## Viết, vẽ và chèn tài liệu
+
+- Mở **+ → Tùy chỉnh thanh công cụ** để đổi 4 màu nhanh và chọn các nút muốn hiện. Bấm **Áp dụng** để ghi nhớ trên trình duyệt. Bấm **Mặc định → Áp dụng** để đặt lại. Các công cụ không đủ chỗ nằm trong **+**.
+- Nhấp chuột phải vào một màu nhanh hoặc chọn **Chỉnh bút → Đổi màu**. Chạm màu để dùng ngay.
+- Vẽ một nét gần thẳng rồi giữ yên đầu bút 1,5 giây để nắn thẳng. Có thể kéo chỉnh đầu nét trước khi nhấc bút. Nét vẫn dùng loại bút, màu và độ dày đang viết.
+
+- Nút **+** trên thanh công cụ cho phép chèn ảnh và PDF. Trên điện thoại, đây cũng là nơi mở công cụ chữ và Toán. Trong **Hình**, chọn đường nét, hình phẳng hoặc hình không gian. Có thể bật bắt điểm và tự đặt tên đỉnh.
+- Trong **Toán → Đồ thị hàm số**, nhập biểu thức sau y = hoặc dùng bàn phím ký hiệu. Bấm **+ Thêm hàm** để so sánh tối đa ba hàm. Dùng dấu chấm thập phân và radian. **AC** xóa nội dung ô đang chọn. **Đặt lại** đưa đồ thị và phạm vi trục về mặc định.
+- Với hình 3D, kéo hình để xoay. Mở từng nhóm để chỉnh mặt cắt, khai triển, màu hoặc góc xoay. Hình chèn vào bài là ảnh có thể di chuyển và đổi kích thước.
+- Chọn tất cả hoặc một số trang PDF, chẳng hạn `1-5, 8, 10-12`. Sau khi chèn có thể viết ngay. Hai mũi tên chuyển từng trang. Chạm số trang để mở mục lục và xem số trang trong bản gốc.
+- Để thêm chỗ viết, chọn **☰ → Chỉnh nền PDF → Chèn / Xóa khoảng**, kéo xuống rồi bấm **Xong**. Các trang trong một lần chèn nằm trên cùng nền liên tục. Gỡ nền áp dụng cho cả nhóm.
+
+## Lưu, xuất và khôi phục
+
+- Trong **☰ → Xuất và chia sẻ**, chọn **Lưu .is** để giữ một bài dạng `.is`. **Chia sẻ ghi chú** tạo tệp `.is` có nền là ảnh các trang đã chọn, giữ nét viết chỉnh sửa được. Có thể xuất PDF, PNG hoặc in.
+- Dùng **☰ → Sao lưu và khôi phục** để tải toàn bộ thư viện dạng JSON. Bản sao có thể chứa cả thùng rác và các trang PDF gốc không chọn chèn. Giữ tệp này ở nơi riêng tư.
+- Khôi phục mặc định thêm sổ vào thư viện hiện có, có thể tạo bản trùng. Nếu chọn thay thế, ứng dụng yêu cầu xác nhận và tải bản sao hiện tại trước.
+- Nếu tab khác vừa lưu, bấm **Tải bản sao** trong cảnh báo trước khi mở lại để tránh mất phần đang sửa.
+
+## Cập nhật và dùng ngoại tuyến
+
+1. Sao lưu JSON và đóng các tab cũ. Đưa nội dung thư mục `vietink/` lên đúng vị trí đang phục vụ trang web, giữ cả `vendor/`, `icons/`, `pdf-assets.js` và `sw.js`. Web tĩnh không cần bước biên dịch.
+2. Dùng HTTPS hoặc localhost. Máy chủ cần phục vụ `.mjs` với kiểu `text/javascript` và `.wasm` với kiểu `application/wasm`.
+3. Mở lại đúng địa chỉ, trình duyệt và hồ sơ đã dùng. Đợi tải xong bộ nhớ đệm trước khi dùng ngoại tuyến. Không xóa dữ liệu trang web nếu chưa sao lưu.
+4. Có thể dùng **Cài ứng dụng** trong trình duyệt hỗ trợ hoặc **Thêm vào màn hình chính** trên điện thoại.
+
+## Kiểm thử
+
+Từ thư mục gốc dự án, cài thư viện bằng `npm install --prefix tests` rồi chạy `npm test --prefix tests`. Đặt biến môi trường `CHROME` trỏ tới Chrome nếu không dùng Chromium của Playwright. Bài thử dùng máy chủ cục bộ và hồ sơ tạm.

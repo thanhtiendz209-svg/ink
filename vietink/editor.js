@@ -1,14 +1,16 @@
+import { snapPoint, vertexLabels } from './sheets.js?v=0.41.2';
 import {
   idbGetLibrary,
   idbSetLibrary,
   idbSavePdf,
   idbLoadPdf,
   idbDeletePdf,
-  idbListPdfIds,
   arrayBufferToBase64,
   base64ToArrayBuffer,
-} from './storage.js?v=0.36.0';
+} from './storage.js?v=0.41.2';
 
+const trashLifetime = 7 * 24 * 60 * 60 * 1000;
+const trashDeadline = item => Number(item.deletedAt) + trashLifetime;
 const storageKey = 'vietink-trial-2026-v2';
 const libraryKey = 'vietink-library-v1';
 const paperWidth = 900;
@@ -79,6 +81,9 @@ function normalizeBg(bg) {
     : null;
   const out = {
     src: bg.src,
+    locked: Boolean(bg.locked),
+    text: typeof bg.text === 'string' ? bg.text : '',
+    bookmarks: Array.isArray(bg.bookmarks) ? bg.bookmarks.filter(Number.isInteger) : [],
     layers: layers && layers.length ? layers : undefined,
     x: Number.isFinite(bg.x) ? bg.x : 0,
     y: Number.isFinite(bg.y) ? bg.y : 0,
@@ -188,9 +193,10 @@ function normalizeNote(doc) {
       height: Number.isFinite(p?.height) ? Math.max(600, p.height) : 3200,
       marks: sanitizeMarks(p?.marks),
       bg: normalizeBg(p?.bg),
+      bookmark: Boolean(p?.bookmark),
     }))
     : [blankPage()];
-  const pageIndex = clamp(Number.isFinite(doc.pageIndex) ? doc.pageIndex : 0, 0, pages.length - 1);
+  const pageIndex = clamp(Number.isInteger(doc.pageIndex) ? doc.pageIndex : 0, 0, pages.length - 1);
   return {
     title: typeof doc.title === 'string' ? doc.title : 'Ghi chú mới',
     pages,
@@ -239,17 +245,27 @@ function sanitizeLibrary(raw) {
   if (!notebooks.length) return null;
   const notebookIds = new Set(notebooks.map(nb => nb.id));
   const notes = [];
-  for (const item of raw.notes) {
-    if (!item || typeof item.id !== 'string') continue;
+  const trash = [];
+  const ids = new Set();
+  for (const item of [...raw.notes, ...(Array.isArray(raw.trash) ? raw.trash : [])]) {
+    if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id)) return null;
+    ids.add(item.id);
     const normalized = normalizeNote(item);
     const notebookId = notebookIds.has(item.notebookId) ? item.notebookId : notebooks[0].id;
-    notes.push({
+    const removed = !raw.notes.includes(item);
+    const deletedAt = Number(item.deletedAt);
+    (removed ? trash : notes).push({
+      ...(removed ? { deletedAt: Number.isFinite(deletedAt) && deletedAt > 0 ? deletedAt : Date.now(), oldBook: item.oldBook } : {}),
       id: item.id,
       notebookId,
       title: normalized.title,
       pages: normalized.pages,
       pageIndex: normalized.pageIndex,
       updatedAt: Number(item.updatedAt) || Date.now(),
+      favorite: Boolean(item.favorite),
+      subject: typeof item.subject === 'string' ? item.subject : '',
+      chapter: typeof item.chapter === 'string' ? item.chapter : '',
+      tags: typeof item.tags === 'string' ? item.tags : '',
     });
   }
   if (!notes.length) {
@@ -265,8 +281,13 @@ function sanitizeLibrary(raw) {
   }
   let activeNoteId = typeof raw.activeNoteId === 'string' ? raw.activeNoteId : notes[0].id;
   if (!notes.some(n => n.id === activeNoteId)) activeNoteId = notes[0].id;
-  const cameras = raw.cameras && typeof raw.cameras === 'object' ? raw.cameras : {};
-  return { version: 1, notebooks, notes, activeNoteId, cameras };
+  const cameras = {};
+  for (const [id, cam] of Object.entries(raw.cameras || {})) {
+    if (ids.has(id) && [cam?.x, cam?.y, cam?.z].every(Number.isFinite)) {
+      cameras[id] = { x: cam.x, y: Math.min(cam.y, 44), z: clamp(cam.z, 0.22, 5), viewport: cam.viewport };
+    }
+  }
+  return { version: 1, notebooks, notes, trash, activeNoteId, cameras };
 }
 
 function loadLibrarySync() {
@@ -293,12 +314,27 @@ function loadLibrarySync() {
   return { lib, fromStorage: false };
 }
 
-function tryWriteLocalStorage(lib) {
+// Resolve storage before the first edit, PWA shortcut or external file import.
+export async function openLibraryState() {
   try {
-    localStorage.setItem(libraryKey, JSON.stringify(lib));
-    return true;
-  } catch {
-    return false;
+    const raw = await idbGetLibrary();
+    if (raw) {
+      const lib = sanitizeLibrary(raw);
+      if (!lib) throw new Error('Không đọc được dữ liệu cũ.');
+      return { lib, revision: raw.revision || 0, persisted: raw.splitNotes ? lib : null };
+    }
+    const { lib } = loadLibrarySync();
+    const revision = await idbSetLibrary(lib, null, 0);
+    return { lib, revision, persisted: lib };
+  } catch (error) {
+    if (error.name === 'VersionError') {
+      const raw = await idbGetLibrary();
+      const lib = sanitizeLibrary(raw);
+      if (lib) return { lib, revision: raw.revision || 0, persisted: raw.splitNotes ? lib : null };
+    }
+    console.warn('Ink Study storage:', error);
+    const { lib } = loadLibrarySync();
+    return { lib, unavailable: true };
   }
 }
 
@@ -881,7 +917,7 @@ function dynamicSampleWeight(sample, world, prevPt, prevTime, toolType, camZ) {
 }
 
 function brushAlpha(type) {
-  if (type === 'marker') return 0.28;
+  if (type === 'marker') return 0.68;
   if (type === 'pencil') return 0.84;
   return 1;
 }
@@ -972,7 +1008,8 @@ export function paintBrushPreview(canvas, mark) {
 
 export function parsePageSelection(spec, totalPages) {
   const raw = String(spec || '').trim().toLowerCase();
-  if (!raw || raw === 'all' || raw === 'tất cả') {
+  if (!raw) return [];
+  if (raw === 'all' || raw === 'tất cả') {
     return Array.from({ length: totalPages }, (_, i) => i + 1);
   }
   const picked = new Set();
@@ -1077,14 +1114,17 @@ function makeSweep(start, end) {
   return { start, end, span, axis, normal: { x: -axis.y, y: axis.x } };
 }
 
-export function createEditor(canvas, { onChange = () => { }, onEditText = () => { }, onPalmAutoEnabled = () => { }, onHoldSnap = () => { } } = {}) {
+export function createEditor(canvas, { initial, onChange = () => { }, onEditText = () => { }, onPalmAutoEnabled = () => { }, onHoldSnap = () => { } } = {}) {
   const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
   const stage = canvas.parentElement;
   const liveCanvas = stage?.querySelector('#live-canvas') || null;
   const liveCtx = liveCanvas ? liveCanvas.getContext('2d') : null;
-  const initialSync = loadLibrarySync();
-  let library = initialSync.lib;
-  let hasLocalMutation = false;
+  let trashTimer, scheduledTrash;
+  let library = initial.lib;
+  let persisted = initial.persisted;
+  let diskRevision = initial.revision;
+  let saveQueue = Promise.resolve();
+  let conflict = false;
 
   function activeEntry() {
     return library.notes.find(n => n.id === library.activeNoteId) || library.notes[0];
@@ -1125,8 +1165,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   let cameraTimer = 0;
   let pendingSave = false;
   let saveRevision = 0;
-  let saved = true;
-  let saveError = false;
+  let saved = !initial.unavailable;
+  let saveError = Boolean(initial.unavailable);
   let libraryDirty = true;
   let gapControls = [];
   let transformHandles = [];
@@ -1175,6 +1215,34 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return [...bg.gaps].filter(g => g.amount > 0).sort((a, b) => a.at - b.at);
   }
 
+  // PDF sheets share one continuous canvas. Count them without rebuilding thumbnails.
+  function activePdfLayer(bg) {
+    return pdfLayerAt(bg, (Math.min(104, height * 0.35) - camera.y) / camera.z);
+  }
+
+  function pdfLayerAt(bg, anchor) {
+    if (!bg?.layers?.length) return -1;
+    const gaps = bg.gaps?.length ? sortedGaps(bg) : [];
+    let y = bg.y || 0, gap = 0, source = 0;
+    for (let i = 0; i < bg.layers.length; i++) {
+      source += bg.layers[i].h * (bg.scaleY || 1);
+      while (gap < gaps.length && gaps[gap].at < source) y += gaps[gap++].amount;
+      if (y + source > anchor) return i;
+    }
+    return bg.layers.length - 1;
+  }
+
+  function readingPosition() {
+    let sheetCount = 0, sheetIndex = 0;
+    for (const [i,p] of note.pages.entries()) {
+      const count = p.bg?.layers?.length || 1;
+      if (i < note.pageIndex) sheetIndex += count;
+      sheetCount += count;
+    }
+    sheetIndex += Math.max(0, activePdfLayer(page().bg));
+    return { sheetIndex, sheetCount, groupSize: page().bg?.layers?.length || 1 };
+  }
+
   function getState(includeLibrary = libraryDirty) {
     const p = page();
     const entry = library.notes.find(n => n.id === noteId);
@@ -1192,6 +1260,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       palmRejection,
       saved,
       saveError,
+      conflict,
+      ...readingPosition(),
       hasBackground: Boolean(p.bg),
       bgScaleY: p.bg?.scaleY || 1,
       gaps: sortedGaps(p.bg).map((g, index) => ({
@@ -1206,6 +1276,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     if (includeLibrary) {
       libraryDirty = false;
       out.library = {
+        trash: (library.trash || []).map(n => ({ id: n.id, title: n.title, deletedAt: n.deletedAt })),
         notebooks: library.notebooks.map(nb => ({ id: nb.id, name: nb.name })),
         notes: library.notes
           .map(n => ({
@@ -1226,70 +1297,42 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     onChange(getState(includeLibrary));
   }
 
-  async function writeLibraryAsync(libSnapshot) {
-    hasLocalMutation = true;
-    try {
-      await idbSetLibrary(libSnapshot);
-    } catch {
-      return tryWriteLocalStorage(libSnapshot);
+  function writeLibraryAsync(snapshot) {
+    if (snapshot.trash !== scheduledTrash) scheduleTrashCheck();
+    const ticket = ++saveRevision;
+    saved = false;
+    const keep = new Set();
+    for (const h of [...undoStack, ...redoStack]) {
+      for (const pg of h.pages) if (pg.bg?.pdfId) keep.add(pg.bg.pdfId);
     }
-    tryWriteLocalStorage(libSnapshot);
-    return true;
+    saveQueue = saveQueue.then(async () => {
+      if (conflict || initial.unavailable) return false;
+      try {
+        diskRevision = await idbSetLibrary(snapshot, persisted, diskRevision, keep);
+        persisted = snapshot;
+        return true;
+      } catch (err) {
+        conflict = err.name === 'VersionError';
+        console.warn('Ink Study save:', err);
+        return false;
+      }
+    });
+    saveQueue.then(ok => {
+      if (ticket !== saveRevision) return;
+      saved = ok && !pendingSave;
+      saveError = !ok;
+      notify();
+    });
+    return saveQueue;
   }
 
-  async function initIndexedDb() {
-    try {
-      const idbLib = await idbGetLibrary();
-      const valid = sanitizeLibrary(idbLib);
-      if (valid) {
-        if (!hasLocalMutation) {
-          library = valid;
-          const target = activeEntry();
-          noteId = target.id;
-          note = noteFromEntry(target);
-          camera = library.cameras?.[noteId] ?? fittedCamera();
-          placeInitialCamera = !library.cameras?.[noteId];
-          libraryDirty = true;
-          invalidateScene();
-          notify(true);
-          requestDraw();
-        }
-      } else if (initialSync.fromStorage) {
-        await idbSetLibrary(library);
-      } else {
-        await idbSetLibrary(library);
-        tryWriteLocalStorage(library);
-      }
-      cleanupUnusedPdfs();
-    } catch {
-      // Fallback gracefully to localStorage if IndexedDB is blocked
+  window.addEventListener('beforeunload', event => {
+    if (pendingSave) persist();
+    if (saveError || !saved) {
+      event.preventDefault();
+      event.returnValue = true;
     }
-  }
-  initIndexedDb();
-
-  async function cleanupUnusedPdfs() {
-    try {
-      const used = new Set();
-      const scanPages = (pages) => {
-        if (!Array.isArray(pages)) return;
-        for (const p of pages) {
-          if (p?.bg?.pdfId) used.add(p.bg.pdfId);
-        }
-      };
-      for (const n of library.notes) scanPages(n.pages);
-      scanPages(note.pages);
-      for (const h of undoStack) scanPages(h.pages);
-      for (const h of redoStack) scanPages(h.pages);
-      const allKeys = await idbListPdfIds();
-      for (const key of allKeys) {
-        if (typeof key === 'string' && !used.has(key)) {
-          await idbDeletePdf(key).catch(() => { });
-        }
-      }
-    } catch {
-      // Ignore cleanup errors
-    }
-  }
+  });
 
   function persistCameraOnly() {
     clearTimeout(cameraTimer);
@@ -1297,7 +1340,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     if (pendingSave) return;
     library = {
       ...library,
-      cameras: { ...library.cameras, [noteId]: { ...camera } },
+      cameras: { ...library.cameras, [noteId]: { ...camera, viewport: width } },
       activeNoteId: noteId,
     };
     writeLibraryAsync(library);
@@ -1315,7 +1358,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const pages = note.pages;
     const snapshot = {
       ...library,
-      cameras: { ...library.cameras, [noteId]: { ...camera } },
+      cameras: { ...library.cameras, [noteId]: { ...camera, viewport: width } },
       activeNoteId: noteId,
       notes: library.notes.map(n => n.id === noteId ? {
         ...n,
@@ -1327,31 +1370,15 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     };
     library = snapshot;
     libraryDirty = true;
-    const revision = ++saveRevision;
-    writeLibraryAsync(snapshot).then(ok => {
-      if (pendingSave || revision !== saveRevision || noteId !== snapshot.activeNoteId) return;
-      saved = ok;
-      saveError = !ok;
-      notify();
-    });
-    try {
-      localStorage.setItem(storageKey, JSON.stringify({
-        doc: { title: note.title, pages, pageIndex: note.pageIndex },
-        cam: camera,
-      }));
-    } catch {
-      // Ignore 5MB localStorage limit because IndexedDB stores large notes cleanly
-    }
+    writeLibraryAsync(snapshot);
   }
 
   function changed({ save = false, scene = true, lib = false } = {}) {
     if (scene) invalidateScene();
     if (lib) libraryDirty = true;
     if (save) {
-      hasLocalMutation = true;
       clearTimeout(saveTimer);
       saved = false;
-      saveError = false;
       pendingSave = true;
       saveTimer = setTimeout(persist, 180);
     }
@@ -1392,9 +1419,19 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     }
   }
 
+  function viewForScreen(stored) {
+    if (!stored) return fittedCamera();
+    if ((!stored.viewport || Math.abs(stored.viewport - width) <= 1) &&
+        stored.x <= width * 0.5 && stored.x + paperWidth * stored.z >= width * 0.5) return stored;
+    const view = fittedCamera();
+    if (stored.y < 0) view.y = stored.y / stored.z * view.z;
+    return view;
+  }
+
   function resize() {
     const box = syncCanvasBox();
     if (box.width < 1 || box.height < 1) return;
+    const previousWidth = width;
     width = box.width;
     height = box.height;
     pixelRatio = Math.min(2, window.devicePixelRatio || 1);
@@ -1409,8 +1446,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     sceneCache.width = Math.round((width + cachePadX * 2) * pixelRatio);
     sceneCache.height = Math.round((height + cachePadY * 2) * pixelRatio);
     invalidateScene();
-    if (placeInitialCamera) {
+    if (placeInitialCamera || (previousWidth > 1 && Math.abs(previousWidth - width) > 1) ||
+        (camera.viewport && Math.abs(camera.viewport - width) > 1) ||
+        camera.x > width * 0.5 || camera.x + paperWidth * camera.z < width * 0.5) {
+      const top = placeInitialCamera ? 0 : Math.max(0, -camera.y / camera.z);
       camera = fittedCamera();
+      if (top) camera.y = -top * camera.z;
       placeInitialCamera = false;
     }
     extendPaper();
@@ -1448,9 +1489,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   function setCamera(next, notifyNow = true, fast = false) {
+    const previousLayer = page().bg ? activePdfLayer(page().bg) : -1;
     camera = {
       x: clamp(next.x, -paperWidth * next.z + 36, Math.max(36, width - 36)),
-      y: Math.min(44, next.y),
+      y: Math.min(page().bg ? 68 : 44, next.y),
       z: next.z,
     };
     if (fast && sceneCacheValid) {
@@ -1475,14 +1517,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     extendPaper();
     clearTimeout(cameraTimer);
     cameraTimer = setTimeout(persistCameraOnly, 600);
-    if (notifyNow) notify(false);
+    if (notifyNow || (page().bg && activePdfLayer(page().bg) !== previousLayer)) notify(false);
     requestDraw();
   }
 
   function fittedCamera() {
     const margin = width < 600 ? 16 : 56;
     const zoom = clamp((width - margin) / paperWidth, 0.22, 1);
-    return { x: (width - paperWidth * zoom) / 2, y: 24, z: zoom };
+    return { x: (width - paperWidth * zoom) / 2, y: page().bg ? 64 : 24, z: zoom };
   }
 
   function zoomAt(factor, point, fast = false) {
@@ -1567,14 +1609,24 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return (bg.h || 1) * scaleY;
   }
 
+  function rememberPdf(id, doc) {
+    pdfDocCache.set(id, doc);
+    if (pdfDocCache.size > 4) {
+      const oldest = pdfDocCache.keys().next().value;
+      pdfDocCache.get(oldest)?.cleanup().catch(() => {});
+      pdfDocCache.delete(oldest);
+      pdfOutlineCache.delete(oldest);
+    }
+  }
+
   async function getPdfDocById(pdfId) {
     if (!pdfId) return null;
     if (pdfDocCache.has(pdfId)) return pdfDocCache.get(pdfId);
     const buffer = await idbLoadPdf(pdfId);
     if (!buffer) return null;
     const pdfjs = await loadPdfjs();
-    const doc = await pdfjs.getDocument({ data: buffer.slice(0) }).promise;
-    pdfDocCache.set(pdfId, doc);
+    const doc = await pdfjs.getDocument(pdfOptions(buffer)).promise;
+    rememberPdf(pdfId, doc);
     return doc;
   }
 
@@ -1713,14 +1765,20 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       context.imageSmoothingQuality = 'high';
       for (let layerIdx = 0; layerIdx < bg.layers.length; layerIdx++) {
         const layer = bg.layers[layerIdx];
-        const baseImg = getImage(layer.src);
         const layerH = (layer.h || 0) * scaleY;
+        if (dest > viewBottom) break;
+        if (dest + layerH < viewTop && (gapIdx >= gaps.length || gaps[gapIdx].at > contentY + layerH)) {
+          dest += layerH;
+          contentY += layerH;
+          continue;
+        }
+        const baseImg = getImage(layer.src);
         const layerStart = contentY;
         const layerEnd = contentY + layerH;
         const baseReady = baseImg.complete && baseImg.naturalWidth;
         if (!baseReady) baseImg.onload = () => { invalidateScene(); requestDraw(); };
 
-        const hiMatch = needHiRes ? getBestHiResCanvas(bg.pdfId, layerIdx, targetMul) : { canvas: null, exact: false };
+        const hiMatch = needHiRes ? getBestHiResCanvas(bg.pdfId, bg.pdfPages?.[layerIdx] ?? (layerIdx + 1), targetMul) : { canvas: null, exact: false };
         const hiCanvas = hiMatch.canvas;
         const drawSource = hiCanvas || baseImg;
         const srcW = hiCanvas ? hiCanvas.width : baseImg.naturalWidth;
@@ -1766,7 +1824,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
         }
         if (needHiRes && !hiMatch.exact && layerVisible && !view?.exporting) {
           const pdfPageNum = bg.pdfPages?.[layerIdx] ?? (layerIdx + 1);
-          scheduleHiResLayer(bg.pdfId, pdfPageNum, layerIdx, targetMul, layer.w);
+          scheduleHiResLayer(bg.pdfId, pdfPageNum, pdfPageNum, targetMul, layer.w);
         }
         contentY = layerEnd;
       }
@@ -1926,12 +1984,16 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   const imageCache = new Map();
+  function trimImageCache() {
+    while (imageCache.size > 40) imageCache.delete(imageCache.keys().next().value);
+  }
   function getImage(src) {
     let img = imageCache.get(src);
     if (img) return img;
     img = new Image();
     img.src = src;
     imageCache.set(src, img);
+    // Eviction happens between exports, never while decoding a slice.
     return img;
   }
 
@@ -1941,7 +2003,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     for (let i = 1; i < poly.length; i++) context.lineTo(poly[i].x, poly[i].y);
   }
 
-  function paintMark(context, mark, { live = false, opacity = 1, predicted = null } = {}) {
+  function paintMark(context, mark, { live = false, opacity = 1, predicted = null, paper = page() } = {}) {
     if (mark === editingTextMark) return;
     context.save();
     if (mark.type === 'image') {
@@ -1986,6 +2048,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       }
       context.restore();
       return;
+    }
+    // Keep dark lettering readable through bright ink on light sheets.
+    if (mark.type === 'marker' && !isDarkColor(paper.paperColor || defaultPaperColor)) {
+      context.globalCompositeOperation = 'multiply';
     }
     const points = predicted?.length ? [...mark.pts, ...predicted] : mark.pts;
     if (mark.type === 'fountain') {
@@ -2598,6 +2664,11 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   function hitsRectangle(mark, box) {
     const { bounds, points } = markGeometry(mark);
     if (!overlaps(bounds, box)) return false;
+    if ((mark.type === 'text' || mark.type === 'image') && box.right - box.left < 20 / camera.z) {
+      const center = { x: mark.x + mark.w / 2, y: mark.y + mark.h / 2 };
+      const hit = rotatePoint({ x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, center, -mark.rot);
+      if (contains({ left: mark.x, right: mark.x + mark.w, top: mark.y, bottom: mark.y + mark.h }, hit)) return true;
+    }
     const target = inflate(box, ruleWidth(mark) / 2);
     if (points.some(point => contains(target, point))) return true;
     return points.slice(1).some((point, index) =>
@@ -2703,14 +2774,16 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       } else {
         const cut = gesture.cut;
         const amount = Math.max(0, (gesture.baseAmount || 0) + delta.y);
-        const gaps = (src.gaps || []).filter(g => Math.abs(g.at - cut) > 6);
+        const gaps = (src.gaps || []).filter(g => g.at !== cut);
         if (amount >= 4) gaps.push({ at: cut, amount });
         gaps.sort((a, b) => a.at - b.at);
         bg = { ...src, gaps };
         const gapSum = gaps.reduce((sum, g) => sum + g.amount, 0);
         nextHeight = Math.max(nextHeight, (src.y || 0) + contentHeight(src) + gapSum + 320);
       }
-      note = withPage(p => ({ ...p, bg, height: nextHeight }));
+      const original = gesture.beforeNote.pages[gesture.beforeNote.pageIndex];
+      const marks = gesture.kind === 'bg-stretch' ? repositionInk(original, bg) : original.marks;
+      note = withPage(p => ({ ...p, bg, marks, height: nextHeight }));
       invalidateScene();
       requestDraw();
       return;
@@ -2775,10 +2848,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
         }
       } else {
         const mark = gesture.kind === 'laser' ? activeLaser : gesture.mark;
-        if (shapeKinds.has(mark.type)) {
-          if (!gesture.snapped || mark.type === 'line') {
-            mark.pts[1] = world;
-          }
+        if (gesture.lineRatios) {
+          straightenInk(gesture, magnet(world));
+        } else if (shapeKinds.has(mark.type)) {
+          if (!gesture.snapped) mark.pts[1] = magnet(world);
         } else {
           const prev = mark.pts.at(-1);
           const dist = length(subtract(world, prev));
@@ -2815,7 +2888,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
             gesture.lastSampleTime = sampleTime;
             mark.pts.push(stabilized);
           }
-          if (gesture.kind === 'draw' && (mark.type === 'pen' || mark.type === 'fountain' || mark.type === 'pencil')) {
+          if (gesture.kind === 'draw' && brushKinds.has(mark.type)) {
             if (!holdSnapAnchor || length(subtract(world, holdSnapAnchor)) >= 5 / camera.z) {
               scheduleHoldSnap(world);
             }
@@ -2883,6 +2956,18 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return null;
   }
 
+  // Keep the brush's pressure samples and spacing while moving them onto one segment.
+  function straightenInk(stroke, end) {
+    const points = stroke.mark.pts;
+    const start = points[0];
+    const dx = end.x - start.x, dy = end.y - start.y;
+    for (let i = 1; i < points.length; i++) {
+      points[i].x = start.x + dx * stroke.lineRatios[i];
+      points[i].y = start.y + dy * stroke.lineRatios[i];
+    }
+    stroke.predictedPts = [];
+  }
+
   function scheduleHoldSnap(anchor) {
     clearTimeout(holdSnapTimer);
     holdSnapAnchor = anchor;
@@ -2890,19 +2975,32 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       holdSnapTimer = 0;
       if (!gesture || gesture.kind !== 'draw' || gesture.snapped) return;
       const m = gesture.mark;
-      if (m.type !== 'pen' && m.type !== 'fountain' && m.type !== 'pencil') return;
+      if (!brushKinds.has(m.type)) return;
       const rec = recognizeFreehandShape(m.pts);
-      if (!rec) return;
+      if (!rec || (m.type === 'marker' && rec.type !== 'line')) return;
       gesture.snapped = true;
-      m.type = rec.type;
-      m.pts = rec.pts;
-      m.strokeStyle = m.dashed ? 'dashed' : 'solid';
+      gesture.predictedPts = [];
+      if (rec.type === 'line') {
+        let distance = 0;
+        const offsets = m.pts.map((pt, i) => {
+          if (i) distance += length(subtract(pt, m.pts[i - 1]));
+          return distance;
+        });
+        gesture.lineRatios = offsets.map(offset => offset / distance);
+        straightenInk(gesture, magnet(anchor));
+      } else {
+        m.type = rec.type;
+        m.pts = rec.pts;
+        m.strokeStyle = m.dashed ? 'dashed' : 'solid';
+      }
       requestDraw();
       onHoldSnap(rec.type);
-    }, 2000);
+    }, 1500);
   }
 
   function startPinch() {
+    if (gesture?.beforeNote) { note = gesture.beforeNote; invalidateScene(); }
+    clearHoldSnap();
     gesture = null;
     activeLaser = null;
     const [first, second] = [...pointerGroup.values()].map(pointer => pointer.point);
@@ -2914,14 +3012,65 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     requestDraw();
   }
 
+  // Shift each object once, using its original centre as the anchor.
+  // Writing inside a gap stays at its offset when the gap grows.
+  function repositionInk(pg, nextBg) {
+    const old = sortedGaps(pg.bg);
+    const next = sortedGaps(nextBg);
+    const cuts = [...new Set([...old, ...next].map(g => g.at))].sort((a, b) => a - b);
+    let preceding = pg.bg.y || 0;
+    const shifts = cuts.map(at => {
+      const before = old.find(g => g.at === at)?.amount || 0;
+      const after = next.find(g => g.at === at)?.amount || 0;
+      const top = preceding + at;
+      preceding += before;
+      return { top, bottom: top + before, diff: after - before };
+    });
+    return pg.marks.map(mark => {
+      const bounds = markGeometry(mark).bounds;
+      const y = (bounds.top + bounds.bottom) / 2;
+      let dy = 0;
+      for (const cut of shifts) {
+        if (y < cut.bottom) break;
+        dy += cut.diff;
+      }
+      if (!dy) return mark;
+      if (mark.pts) return { ...mark, pts: mark.pts.map(pt => ({ ...pt, y: pt.y + dy })) };
+      return { ...mark, y: mark.y + dy };
+    });
+  }
+
+  function canShrinkGaps(pg, nextBg) {
+    let top = pg.bg.y || 0;
+    for (const gap of sortedGaps(pg.bg)) {
+      const amount = nextBg.gaps.find(g => g.at === gap.at)?.amount || 0;
+      const start = top + gap.at + amount;
+      const end = top + gap.at + gap.amount;
+      if (amount < gap.amount && pg.marks.some(mark => {
+        const b = markGeometry(mark).bounds;
+        return b.bottom > start && b.top < end;
+      })) {
+        return confirm('Khoảng này có bài viết. Thu hẹp có thể làm chồng chữ lên đề. Vẫn tiếp tục?');
+      }
+      top += gap.amount;
+    }
+    return true;
+  }
+
+  function changeGaps(gaps) {
+    const bg = { ...page().bg, gaps };
+    if (!canShrinkGaps(page(), bg)) return false;
+    commit(withPage(p => ({ ...p, bg, marks: repositionInk(p, bg) })));
+    return true;
+  }
+
   function removeGap(index) {
     const bg = page().bg;
     if (!bg) return false;
     const gaps = sortedGaps(bg);
     if (index < 0 || index >= gaps.length) return false;
     const nextGaps = gaps.filter((_, i) => i !== index);
-    commit(withPage(p => ({ ...p, bg: { ...p.bg, gaps: nextGaps } })));
-    return true;
+    return changeGaps(nextGaps);
   }
 
   function focusGap(index) {
@@ -2937,8 +3086,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
 
   function clearAllGaps() {
     if (!page().bg?.gaps?.length) return false;
-    commit(withPage(p => ({ ...p, bg: { ...p.bg, gaps: [] } })));
-    return true;
+    return changeGaps([]);
   }
 
   function openTextEditorFor(mark, isNew = false) {
@@ -3041,6 +3189,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       gesture = { ...base, kind: 'pan', start: point, camera: { ...camera } };
       return;
     }
+    if ((tool === 'bg' || tool === 'bg-stretch') && !page().bg) {
+      pointerGroup.delete(event.pointerId);
+      return;
+    }
     if ((tool === 'bg' || tool === 'bg-stretch') && page().bg) {
       if (tool === 'bg-stretch') {
         for (const ctrl of gapControls) {
@@ -3122,7 +3274,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       }
     }
 
-    const start = model(point);
+    const start = shapeKinds.has(tool) && !event.shiftKey ? magnet(model(point)) : model(point);
     if (start.x < 0 || start.x > paperWidth || start.y < 0) return;
     if (tool === 'text') {
       selection = new Set();
@@ -3176,7 +3328,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
           lastSampleTime: event.timeStamp || performance.now(),
           predictedPts: [],
         };
-        if (tool === 'pen' || tool === 'fountain' || tool === 'pencil') {
+        if (brushKinds.has(tool)) {
           scheduleHoldSnap(start);
         }
       }
@@ -3232,6 +3384,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       return;
     }
     if (finished.kind === 'bg-pan' || finished.kind === 'bg-stretch') {
+      if (finished.kind === 'bg-stretch' &&
+          !canShrinkGaps(finished.beforeNote.pages[finished.beforeNote.pageIndex], page().bg)) {
+        note = finished.beforeNote;
+        changed();
+        return;
+      }
       if (finished.beforeNote && finished.beforeNote !== note) {
         undoStack.push(finished.beforeNote);
         if (undoStack.length > 45) undoStack.shift();
@@ -3289,7 +3447,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
         const complete = { ...mark, pts, smooth: true };
         commit(withPage(p => ({
           ...p,
-          marks: [...p.marks, complete],
+          marks: [...p.marks, complete, ...(shape && drawing.labels ? vertexLabels(paths(complete), complete.color) : [])],
           height: Math.max(p.height, markGeometry(complete).bounds.bottom + 280),
         })));
         return;
@@ -3336,6 +3494,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   function cancelInteraction() {
+    if (gesture?.beforeNote) { note = gesture.beforeNote; invalidateScene(); }
     clearHoldSnap();
     activeLaser = null;
     gesture = null;
@@ -3438,7 +3597,6 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     note = { ...note, pages, pageIndex };
     camera = fittedCamera();
     changed({ save: true, scene: true, lib: true });
-    cleanupUnusedPdfs();
     return true;
   }
 
@@ -3575,7 +3733,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const doc = await getPdfDocById(p.bg.pdfId);
     if (!doc) return;
     for (let idx = start; idx < end; idx++) {
-      const key = `${p.bg.pdfId}:${idx}:${targetMul}`;
+      const key = `${p.bg.pdfId}:${p.bg.pdfPages?.[idx] ?? (idx + 1)}:${targetMul}`;
       if (hiResPdfCache.has(key)) continue;
       const pageNum = p.bg.pdfPages?.[idx] ?? (idx + 1);
       const pdfPage = await doc.getPage(pageNum);
@@ -3611,12 +3769,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const sliceView = { left: 0, right: paperWidth, top: sliceTop, bottom: sliceTop + sliceHeight, exporting: true };
     paintPageSurface(c, p, sliceView, outScale);
     for (const mark of p.marks) {
-      if (overlaps(markGeometry(mark).bounds, sliceView)) paintMark(c, mark);
+      if (overlaps(markGeometry(mark).bounds, sliceView)) paintMark(c, mark, { paper: p });
     }
     return out;
   }
 
-  function buildPdfBlob(slides) {
+  function buildPdfBlob(slides, a4) {
     const enc = new TextEncoder();
     const chunks = [];
     let offset = 0;
@@ -3650,11 +3808,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     for (let i = 0; i < totalPages; i++) {
       const { bytes, width: pxW, height: pxH } = slides[i];
       const ptW = 595.28;
-      const ptH = Math.round((pxH / pxW) * ptW * 100) / 100;
+      const naturalH = Math.round((pxH / pxW) * ptW * 100) / 100;
+      const ptH = a4 ? 841.89 : naturalH;
+      const imageH = Math.min(naturalH, ptH);
+      const imageW = ptW * imageH / naturalH;
       const pageId = 3 + i * 3;
       const contentId = 4 + i * 3;
       const imgId = 5 + i * 3;
-      const contentStream = `q ${ptW} 0 0 ${ptH} 0 0 cm /Im0 Do Q`;
+      const contentStream = `q ${imageW} 0 0 ${imageH} ${(ptW - imageW) / 2} ${ptH - imageH} cm /Im0 Do Q`;
 
       writeObj(
         pageId,
@@ -3678,9 +3839,13 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return new Blob(chunks, { type: 'application/pdf' });
   }
 
-  async function prepareExportImages(p) {
-    const images = p.marks.filter(mark => mark.type === 'image');
-    if (p.bg?.src) images.push(...(p.bg.layers?.length ? p.bg.layers : [p.bg]));
+  async function prepareExportImages(p, start = 0, end, top = 0, bottom = Infinity) {
+    const images = p.marks.filter(mark => {
+      if (mark.type !== 'image') return false;
+      const bounds = markGeometry(mark).bounds;
+      return bounds.bottom >= top && bounds.top <= bottom;
+    });
+    if (p.bg?.src) images.push(...(p.bg.layers?.length ? p.bg.layers.slice(start, end) : [p.bg]));
     await Promise.all(images.map(async ({ src }) => {
       const img = getImage(src);
       if (img.complete && img.naturalWidth) return;
@@ -3705,13 +3870,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       if (needDataUrl) {
         slide.dataUrl = outCanvas.toDataURL('image/jpeg', jpegQuality);
       }
+      trimImageCache();
       return slide;
     }
     for (const p of note.pages) {
-      await prepareExportImages(p);
       const layers = backgroundLayerBounds(p.bg);
       let layerIndex = 0;
-      for (const { top, bottom } of pdfPageSlices(p, a4SliceH, layers)) {
+      const slices = pdfPageSlices(p, a4SliceH, layers);
+      for (const { top, bottom } of slices) {
         const sliceHeight = bottom - top;
         const scale = Math.min(outScale, 4096 / sliceHeight);
         while (layerIndex < layers.length && layers[layerIndex].bottom <= top) layerIndex++;
@@ -3719,6 +3885,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
         while (layerIndex < layers.length && layers[layerIndex].top < bottom) layerIndex++;
         // Keep the current slice in the bounded high-resolution cache until it is encoded.
         await warmPdfForExport(p, scale, firstLayer, layerIndex).catch(() => {});
+        await prepareExportImages(p, firstLayer, layerIndex, top, bottom);
         slides.push(await encodeSlice(renderPageSliceToCanvas(p, top, sliceHeight, scale)));
       }
     }
@@ -3728,10 +3895,13 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   async function exportPng() {
     const p = page();
     const filename = `${safeFilename()}-trang${note.pageIndex + 1}.png`;
-    const outScale = Math.min(2, (pixelRatio || 1) * 1.5);
+    const usedHeight = pageUsedHeight(p);
+    const outScale = Math.min(2, (pixelRatio || 1) * 1.5, 16000 / usedHeight);
+    if (outScale < 0.5) throw new Error('Trang quá dài để xuất một ảnh rõ nét. Hãy chọn Xuất PDF để giữ đủ nội dung.');
     await prepareExportImages(p);
     await warmPdfForExport(p, outScale, 0, p.bg?.layers?.length || 0).catch(() => {});
     const out = renderPageSliceToCanvas(p, 0, pageUsedHeight(p), outScale);
+    trimImageCache();
     const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('Không thể tạo ảnh PNG.');
     const url = URL.createObjectURL(blob);
@@ -3743,10 +3913,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return blob;
   }
 
-  async function exportPdf() {
+  async function exportPdf({ a4 = true } = {}) {
     const filename = `${safeFilename()}.pdf`;
     const slides = await collectExportSlides(1.8, 0.9, { needBytes: true, needDataUrl: false });
-    const pdfBlob = buildPdfBlob(slides);
+    const pdfBlob = buildPdfBlob(slides, a4);
     const url = URL.createObjectURL(pdfBlob);
     const link = document.createElement('a');
     link.download = filename;
@@ -3839,15 +4009,21 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   new ResizeObserver(resize).observe(stage);
   resize();
 
+  const pdfRoot = new URL('./vendor/pdfjs-5.6.205/', import.meta.url).href;
+  function pdfOptions(buffer) {
+    return { data: buffer.slice(0), cMapUrl: pdfRoot + 'cmaps/', cMapPacked: true,
+      standardFontDataUrl: pdfRoot + 'standard_fonts/', wasmUrl: pdfRoot + 'wasm/' };
+  }
+
   async function loadPdfjs() {
     if (window.__inkPdfjs) return window.__inkPdfjs;
-    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.worker.min.mjs';
+    const pdfjs = await import(pdfRoot + 'pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = pdfRoot + 'pdf.worker.min.mjs';
     window.__inkPdfjs = pdfjs;
     return pdfjs;
   }
 
-  async function renderPdfPage(pdf, pageNumber, maxWidth = paperWidth - 40) {
+  async function renderPdfPage(pdf, pageNumber, maxWidth = paperWidth - 40, signal) {
     const pdfPage = await pdf.getPage(pageNumber);
     const unscaled = pdfPage.getViewport({ scale: 1 });
     const pdfScale = maxWidth / unscaled.width;
@@ -3856,7 +4032,12 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     outCanvas.width = Math.floor(viewport.width);
     outCanvas.height = Math.floor(viewport.height);
     const c = outCanvas.getContext('2d', { alpha: false });
-    await pdfPage.render({ canvasContext: c, viewport }).promise;
+    signal?.throwIfAborted();
+    const task = pdfPage.render({ canvasContext: c, viewport });
+    const cancel = () => task.cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try { await task.promise; }
+    finally { signal?.removeEventListener('abort', cancel); }
     return {
       src: outCanvas.toDataURL('image/jpeg', 0.76),
       w: maxWidth,
@@ -3870,7 +4051,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     }
     const pdfjs = await loadPdfjs();
     const buffer = await file.arrayBuffer();
-    const pdf = await pdfjs.getDocument({ data: buffer.slice(0) }).promise;
+    const pdf = await pdfjs.getDocument(pdfOptions(buffer)).promise;
     return {
       pdf,
       buffer,
@@ -3879,17 +4060,19 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     };
   }
 
-  async function importPdfPages(pdf, name, pageNumbers, { target = 'new-note', buffer = null, onProgress } = {}) {
-    const selected = Array.isArray(pageNumbers) && pageNumbers.length
-      ? pageNumbers
-      : Array.from({ length: Math.min(pdf.numPages, 30) }, (_, i) => i + 1);
+  async function importPdfPages(pdf, name, pageNumbers, { target = 'new-note', buffer = null, onProgress, signal } = {}) {
+    const selected = Array.isArray(pageNumbers) ? [...new Set(pageNumbers)] : [];
+    if (selected.some(n => !Number.isInteger(n) || n < 1 || n > pdf.numPages)) throw new Error('Số trang PDF không hợp lệ.');
+    const sourceId = noteId;
+    const sourcePage = page();
     const layers = [];
     let totalH = 0;
     let pageW = paperWidth - 40;
     for (let idx = 0; idx < selected.length; idx++) {
       const pageNum = selected[idx];
       if (typeof onProgress === 'function') onProgress(idx + 1, selected.length, pageNum);
-      const rendered = await renderPdfPage(pdf, pageNum);
+      signal?.throwIfAborted();
+      const rendered = await renderPdfPage(pdf, pageNum, pageW, signal);
       layers.push({ src: rendered.src, w: rendered.w, h: rendered.h });
       pageW = rendered.w;
       totalH += rendered.h;
@@ -3897,11 +4080,17 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     }
     if (!layers.length) throw new Error('Không có trang PDF nào được chọn.');
 
+    signal?.throwIfAborted();
     let pdfId = null;
     if (buffer) {
       pdfId = uid('pdf');
-      pdfDocCache.set(pdfId, pdf);
-      await idbSavePdf(pdfId, buffer).catch(() => { });
+      await idbSavePdf(pdfId, buffer);
+      if (signal?.aborted || noteId !== sourceId || (target === 'current-page' && page() !== sourcePage)) {
+        await idbDeletePdf(pdfId);
+        signal?.throwIfAborted();
+        throw new Error('Trang đã thay đổi. Vui lòng chèn lại PDF.');
+      }
+      rememberPdf(pdfId, pdf);
     }
 
     const margin = 20;
@@ -3985,7 +4174,6 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   function clearBackground() {
     if (!page().bg) return false;
     commit(withPage(p => ({ ...p, bg: null })));
-    cleanupUnusedPdfs();
     return true;
   }
 
@@ -4004,15 +4192,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     }
     noteId = target.id;
     note = noteFromEntry(target);
-    camera = library.cameras?.[noteId] ?? fittedCamera();
+    trimImageCache();
+    camera = viewForScreen(library.cameras?.[noteId]);
     placeInitialCamera = !library.cameras?.[noteId];
     selection = new Set();
     undoStack = [];
     redoStack = [];
     library = { ...library, activeNoteId: noteId };
     writeLibraryAsync(library);
-    saved = true;
-    saveError = false;
     libraryDirty = true;
     invalidateScene();
     notify(true);
@@ -4020,10 +4207,14 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return true;
   }
 
-  function createNotebook(name = 'Sổ mới') {
+  function createNotebook(name = 'Sổ mới', { empty = false } = {}) {
     const nb = { id: uid('nb'), name: String(name || 'Sổ mới').trim() || 'Sổ mới', createdAt: Date.now() };
     library = { ...library, notebooks: [...library.notebooks, nb] };
-    createNote(nb.id);
+    if (empty) {
+      persist();
+      writeLibraryAsync(library);
+      notify(true);
+    } else createNote(nb.id);
     return nb;
   }
 
@@ -4041,22 +4232,27 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   function deleteNotebook(id) {
-    if (library.notebooks.length <= 1) return false;
-    const remainingNotes = library.notes.filter(n => n.notebookId !== id);
-    if (!remainingNotes.length) return false;
+    if (!library.notebooks.some(nb => nb.id === id)) return false;
+    persist();
     const notebooks = library.notebooks.filter(nb => nb.id !== id);
+    const remainingNotes = library.notes.filter(n => n.notebookId !== id);
+    // Keep a valid writing target even when deleting the last populated notebook.
+    if (!notebooks.length) notebooks.push({ id: uid('nb'), name: 'Sổ mới', createdAt: Date.now() });
+    if (!remainingNotes.length) remainingNotes.push({
+      ...blankNote(), id: uid('note'), notebookId: notebooks[0].id, updatedAt: Date.now()
+    });
     let activeNoteId = library.activeNoteId;
     if (!remainingNotes.some(n => n.id === activeNoteId)) activeNoteId = remainingNotes[0].id;
     const cameras = { ...library.cameras };
     for (const entry of library.notes) {
       if (entry.notebookId === id) delete cameras[entry.id];
     }
-    library = { ...library, notebooks, notes: remainingNotes, activeNoteId, cameras };
+    const trash = moveToTrash(library.notes.filter(n => n.notebookId === id));
+    library = { ...library, notebooks, notes: remainingNotes, activeNoteId, cameras, trash };
     writeLibraryAsync(library);
     libraryDirty = true;
     if (activeNoteId !== noteId) switchToNote(activeNoteId);
     else notify(true);
-    cleanupUnusedPdfs();
     return true;
   }
 
@@ -4089,7 +4285,6 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     selection = new Set();
     undoStack = [];
     redoStack = [];
-    saved = true;
     libraryDirty = true;
     invalidateScene();
     notify(true);
@@ -4097,18 +4292,83 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return entry;
   }
 
+  function moveToTrash(entries) {
+    return [...entries.map(n => ({ ...n, deletedAt: Date.now(),
+      oldBook: library.notebooks.find(nb => nb.id === n.notebookId)?.name })), ...(library.trash || [])];
+  }
+
+  function scheduleTrashCheck() {
+    clearTimeout(trashTimer);
+    scheduledTrash = library.trash;
+    if (!scheduledTrash?.length) return;
+    const first = scheduledTrash.reduce((time, entry) => Math.min(time, trashDeadline(entry)), Infinity);
+    trashTimer = setTimeout(checkTrash, Math.max(0, Math.min(86400000, first - Date.now())));
+  }
+
+  // Retain the original snapshot for IndexedDB to remove unreferenced pages and PDF data.
+  async function removeFromTrash(matches) {
+    const original = library.trash || [];
+    const remaining = original.filter(item => !matches(item));
+    if (remaining.length === original.length) return false;
+    library = { ...library, trash: remaining };
+    const savedTrash = writeLibraryAsync(library);
+    notify(true);
+    window.dispatchEvent(new Event('ink-trash-changed'));
+    const ok = await savedTrash;
+    if (!ok && library.trash === remaining) {
+      library = { ...library, trash: original };
+      scheduledTrash = original;
+      clearTimeout(trashTimer);
+      if (!conflict) trashTimer = setTimeout(checkTrash, 60000);
+      notify(true);
+      window.dispatchEvent(new Event('ink-trash-changed'));
+    }
+    return ok;
+  }
+
+  function checkTrash() {
+    if (conflict || initial.unavailable) return;
+    const now = Date.now();
+    if (library.trash?.some(item => trashDeadline(item) <= now)) {
+      void removeFromTrash(item => trashDeadline(item) <= now);
+    } else scheduleTrashCheck();
+  }
+
+  window.addEventListener('pageshow', checkTrash);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkTrash();
+  });
+  queueMicrotask(checkTrash);
+
+  function restoreDeleted(id) {
+    checkTrash();
+    const removed = library.trash?.find(n => n.id === id);
+    if (!removed) return;
+    persist();
+    const { deletedAt, oldBook, ...entry } = removed;
+    if (!library.notebooks.some(nb => nb.id === entry.notebookId)) entry.notebookId = library.notebooks[0].id;
+    library = { ...library, notes: [...library.notes, entry], trash: library.trash.filter(n => n.id !== id) };
+    switchToNote(id);
+    return true;
+  }
+
+  function emptyTrash() {
+    return removeFromTrash(() => true);
+  }
+
   function deleteNote(id) {
     if (library.notes.length <= 1) return false;
+    persist();
     const nextNotes = library.notes.filter(n => n.id !== id);
     const cameras = { ...library.cameras };
     delete cameras[id];
     const activeNoteId = library.activeNoteId === id ? nextNotes[0].id : library.activeNoteId;
-    library = { ...library, notes: nextNotes, cameras, activeNoteId };
+    const trash = moveToTrash(library.notes.filter(n => n.id === id));
+    library = { ...library, notes: nextNotes, cameras, activeNoteId, trash };
     writeLibraryAsync(library);
     libraryDirty = true;
     if (id === noteId) switchToNote(activeNoteId);
     else notify(true);
-    cleanupUnusedPdfs();
     return true;
   }
 
@@ -4139,52 +4399,62 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
   }
 
   async function restorePdfBlobs(pdfBlobs, pagesList) {
-    if (!pdfBlobs || typeof pdfBlobs !== 'object') return;
+    if (!pdfBlobs || typeof pdfBlobs !== 'object') pdfBlobs = {};
     const idMap = new Map();
     for (const [oldId, b64] of Object.entries(pdfBlobs)) {
-      if (typeof b64 === 'string' && b64) {
+      if (typeof b64 === 'string' && b64 && pagesList.some(p => p.bg?.pdfId === oldId)) {
         const newId = uid('pdf');
-        await idbSavePdf(newId, base64ToArrayBuffer(b64)).catch(() => { });
+        await idbSavePdf(newId, base64ToArrayBuffer(b64));
         idMap.set(oldId, newId);
       }
     }
     for (const p of pagesList) {
-      if (p.bg?.pdfId && idMap.has(p.bg.pdfId)) p.bg.pdfId = idMap.get(p.bg.pdfId);
+      if (!p.bg?.pdfId) continue;
+      if (idMap.has(p.bg.pdfId)) p.bg.pdfId = idMap.get(p.bg.pdfId);
+      else delete p.bg.pdfId;
     }
   }
 
   async function exportBackup() {
+    checkTrash();
     persist();
     const snapshot = library;
-    const allPages = snapshot.notes.flatMap(n => n.pages);
+    const allPages = [...snapshot.notes, ...(snapshot.trash || [])].flatMap(n => n.pages);
     const pdfBlobs = await collectPdfBlobs(allPages);
     const payload = Object.keys(pdfBlobs).length ? { ...snapshot, pdfBlobs } : snapshot;
     return JSON.stringify(payload);
   }
 
-  async function importBackup(jsonText) {
+  async function importBackup(jsonText, merge = false) {
     const parsed = JSON.parse(jsonText);
-    const ok = sanitizeLibrary(parsed);
+    let ok = sanitizeLibrary(parsed);
     if (!ok) throw new Error('File sao lưu không hợp lệ.');
+    const now = Date.now();
+    ok.trash = ok.trash.filter(item => trashDeadline(item) > now);
     await restorePdfBlobs(
       parsed?.pdfBlobs,
-      ok.notes.flatMap(n => Array.isArray(n.pages) ? n.pages : []),
+      [...ok.notes, ...ok.trash].flatMap(n => n.pages),
     );
+    persist();
+    if (merge) {
+      const books = new Map(ok.notebooks.map(n => [n.id, uid('nb')]));
+      const notes = ok.notes.map(n => ({ ...n, id: uid('note'), notebookId: books.get(n.notebookId) }));
+      ok = { ...library, activeNoteId: notes[0].id,
+        notebooks: [...library.notebooks, ...ok.notebooks.map(n => ({ ...n, id: books.get(n.id) }))],
+        notes: [...library.notes, ...notes],
+        trash: [...(library.trash || []), ...ok.trash.map(n => ({ ...n, id: uid('note'), notebookId: books.get(n.notebookId) }))] };
+    }
     cancelInteraction();
     clearTimeout(saveTimer);
     clearTimeout(cameraTimer);
     cameraTimer = 0;
     pendingSave = false;
-    saveRevision++;
     library = ok;
-    saved = false;
-    saveError = false;
-    const revision = saveRevision;
     const writing = writeLibraryAsync(library);
     const target = activeEntry();
     noteId = target.id;
     note = noteFromEntry(target);
-    camera = library.cameras?.[noteId] ?? fittedCamera();
+    camera = viewForScreen(library.cameras?.[noteId]);
     placeInitialCamera = !library.cameras?.[noteId];
     selection = new Set();
     undoStack = [];
@@ -4194,29 +4464,39 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     notify(true);
     requestDraw();
     const success = await writing;
-    if (revision === saveRevision && !pendingSave && noteId === target.id) {
-      saved = success;
-      saveError = !success;
-      notify(false);
-    }
     if (!success) throw new Error('Đã mở bản sao lưu nhưng chưa lưu được vào thiết bị.');
-    cleanupUnusedPdfs();
     return true;
   }
 
-  async function exportIsData() {
+  async function exportIsData({ share = false } = {}) {
     persist();
-    const filename = `${safeFilename()}.is`;
+    const filename = `${safeFilename()}${share ? "-chia-se" : ""}.is`;
     const snapshot = note;
-    const view = { ...camera };
-    const pdfBlobs = await collectPdfBlobs(snapshot.pages);
+    const view = { ...camera, viewport: width };
+    const pages = serializePages(snapshot.pages);
+    const pdfBlobs = {};
+    for (const p of pages) {
+      const bg = p.bg;
+      if (!bg?.pdfId) continue;
+      // Never attach omitted pages. The selected page images are self-contained.
+      const doc = share ? null : await getPdfDocById(bg.pdfId).catch(() => null);
+      const full = doc && bg.pdfPages?.length === doc.numPages &&
+        bg.layers?.length === doc.numPages && bg.pdfPages.every((n, i) => n === i + 1);
+      if (full) Object.assign(pdfBlobs, await collectPdfBlobs([p]));
+      if (!full || !Object.hasOwn(pdfBlobs, bg.pdfId)) {
+        p.bg = { ...bg };
+        delete p.bg.pdfId;
+      }
+    }
+    const meta = library.notes.find(n => n.id === noteId);
     const payload = {
       format: 'ink-study-note',
       version: 2,
       savedAt: Date.now(),
       note: {
         title: snapshot.title,
-        pages: serializePages(snapshot.pages),
+        ...(!share && meta ? { subject: meta.subject, chapter: meta.chapter, tags: meta.tags, favorite: meta.favorite } : {}),
+        pages,
         pageIndex: snapshot.pageIndex,
       },
       camera: view,
@@ -4238,7 +4518,9 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     const rawNote = parsed?.format === 'ink-study-note' && parsed?.note
       ? parsed.note
       : (parsed && (Array.isArray(parsed.pages) || Array.isArray(parsed.marks)) ? parsed : null);
-    if (!rawNote) throw new Error('Đây không phải tệp ghi chú .is hợp lệ của Ink Study.');
+    if (!rawNote || (!Array.isArray(rawNote.pages) && !Array.isArray(rawNote.marks))) {
+      throw new Error('Đây không phải tệp ghi chú .is hợp lệ của Ink Study.');
+    }
 
     const normalized = normalizeNote(rawNote);
     if ((!normalized.title || normalized.title === 'Ghi chú mới') && fallbackName) {
@@ -4257,6 +4539,10 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       id,
       notebookId: nbId,
       title: normalized.title,
+      subject: typeof rawNote.subject === 'string' ? rawNote.subject : '',
+      chapter: typeof rawNote.chapter === 'string' ? rawNote.chapter : '',
+      tags: typeof rawNote.tags === 'string' ? rawNote.tags : '',
+      favorite: !!rawNote.favorite,
       pages: normalized.pages,
       pageIndex: normalized.pageIndex,
       updatedAt: Date.now(),
@@ -4275,13 +4561,11 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     writeLibraryAsync(library);
     noteId = id;
     note = noteFromEntry(entry);
-    camera = restoredCam;
+    camera = viewForScreen({ ...restoredCam, viewport: cam?.viewport });
     placeInitialCamera = !parsed?.camera;
     selection = new Set();
     undoStack = [];
     redoStack = [];
-    saved = true;
-    saveError = false;
     libraryDirty = true;
     invalidateScene();
     notify(true);
@@ -4289,7 +4573,31 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     return entry;
   }
 
+  const drawing = {snap: false, labels: false};
+  function paths(mark) {
+    if (!shapeKinds.has(mark.type) || ['circle','ellipse','cone','sphere','cylinder'].includes(mark.type)) return [];
+    if (!spatialTypes.has(mark.type)) return [markGeometry(mark).points];
+    const spec = spatialGeometrySpec(mark);
+    const center = shapeCenter(mark);
+    return [...spec.solidPolylines, ...spec.dashedPolylines].map(line =>
+      line.map(pt => rotatePoint(pt, center, mark.rot || 0)));
+  }
+  function magnet(pt) {
+    return drawing.snap ? snapPoint(pt, page().marks, paths, 10 / camera.z) : pt;
+  }
   return {
+    drawing,
+    catalog() {
+      return { ...library, activeNoteId: noteId,
+        notes: library.notes.map(n => n.id === noteId ? { ...n, ...note } : n) };
+    },
+    classify(id, fields) {
+      persist();
+      library = { ...library, notes: library.notes.map(n => n.id === id ? { ...n, ...fields } : n) };
+      writeLibraryAsync(library);
+      notify(true);
+    },
+    pdfLayerAt,
     getState: () => getState(true),
     setTool(next) {
       if (!tools.has(next) || next === tool) return;
@@ -4312,8 +4620,8 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     setEraserSize(size) {
       if (Number.isFinite(size)) eraserSize = clamp(size, eraserSizes.min, eraserSizes.max);
     },
-    setPalmRejection(enabled) {
-      palmAutoPrompted = true;
+    setPalmRejection(enabled, manual = true) {
+      palmAutoPrompted = manual || Boolean(enabled);
       palmRejection = Boolean(enabled);
       notify(false);
     },
@@ -4335,6 +4643,15 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       changed({ save: true, scene: false, lib: true });
     },
     finishTextEdit,
+    restoreTextDraft({ original, mark, isNew }) {
+      const target = !isNew && page().marks.find(m => m.type === 'text' &&
+        m.x === original.x && m.y === original.y && m.text === original.text);
+      const draft = sanitizeMarks([mark])[0];
+      if (!draft || draft.type !== 'text') return;
+      if (!target && page().marks.some(m => m.type === 'text' &&
+          m.x === draft.x && m.y === draft.y && m.text === draft.text)) return;
+      finishTextEdit(target || draft, draft);
+    },
     undo: () => restore(undoStack, redoStack),
     redo: () => restore(redoStack, undoStack),
     clearSelection,
@@ -4396,15 +4713,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
           contentY += h;
         }
       }
-      const centerWorldY = (height * 0.35 - camera.y) / camera.z;
-      let activeLayerIndex = -1;
-      for (let i = 0; i < layers.length; i++) {
-        if (centerWorldY >= layers[i].visualTop - 40 && centerWorldY <= layers[i].visualBottom + 40) {
-          activeLayerIndex = i;
-          break;
-        }
-        if (centerWorldY >= layers[i].visualTop - 40) activeLayerIndex = i;
-      }
+      const activeLayerIndex = activePdfLayer(bg);
       const pdfId = bg?.pdfId || null;
       let pdfOutline = [];
       if (pdfId) {
@@ -4450,7 +4759,7 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       const view = { left: 0, right: paperWidth, top, bottom: top + spanH };
       paintPageSurface(c, pg, view, scale);
       for (const mark of pg.marks) {
-        if (overlaps(markGeometry(mark).bounds, view)) paintMark(c, mark);
+        if (overlaps(markGeometry(mark).bounds, view)) paintMark(c, mark, { paper: pg });
       }
       if (pg.bg?.layers?.[layerIdx ?? 0]?.src) {
         const bgImg = getImage(pg.bg.layers[layerIdx ?? 0].src);
@@ -4484,26 +4793,25 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
       let contentY = 0;
       for (let i = 0; i < layerIdx; i++) contentY += (bg.layers[i].h || 0) * scaleY;
       const visualTop = visualYFromSource(bg, contentY);
-      setCamera({ ...camera, y: Math.min(44, 56 - visualTop * camera.z) });
+      setCamera({ ...camera, y: 68 - visualTop * camera.z });
       return true;
     },
+    jumpToOriginalPdfPage(num) {
+      const bg = page().bg;
+      const idx = bg?.pdfPages?.indexOf(num) ?? -1;
+      return idx >= 0 && this.goToPdfLayer(idx);
+    },
     jumpToPageNumber(num) {
-      const n = Math.floor(Number(num));
-      if (!Number.isFinite(n) || n < 1) return false;
-      const toc = this.getTocData();
-      if (toc.pdfLayers.length) {
-        const byPdfNum = toc.pdfLayers.findIndex(l => l.pdfPage === n);
-        if (byPdfNum >= 0) return this.goToPdfLayer(byPdfNum, note.pageIndex);
-        if (n <= toc.pdfLayers.length) return this.goToPdfLayer(n - 1, note.pageIndex);
-      }
-      if (n <= note.pages.length) {
-        goToPage(n - 1);
-        return true;
-      }
-      for (let pi = 0; pi < note.pages.length; pi++) {
-        const bg = note.pages[pi].bg;
-        const match = Array.isArray(bg?.pdfPages) ? bg.pdfPages.indexOf(n) : -1;
-        if (match >= 0) return this.goToPdfLayer(match, pi);
+      let number = Number(num);
+      if (!Number.isInteger(number) || number < 1) return false;
+      for (const [index, pg] of note.pages.entries()) {
+        const count = pg.bg?.layers?.length || 1;
+        if (number <= count) {
+          if (pg.bg?.layers?.length) return this.goToPdfLayer(number - 1, index);
+          goToPage(index);
+          return true;
+        }
+        number -= count;
       }
       return false;
     },
@@ -4527,6 +4835,9 @@ export function createEditor(canvas, { onChange = () => { }, onEditText = () => 
     deleteNotebook,
     deleteNote,
     renameNote,
+    restoreDeleted, trashDeadline, checkTrash,
+    deletePermanently: id => removeFromTrash(item => item.id === id),
+    emptyTrash,
     getLibrary() {
       return getState(true).library;
     },

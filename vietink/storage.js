@@ -18,29 +18,78 @@ export function openStorageDb() {
       if (!db.objectStoreNames.contains(STORE_KV)) db.createObjectStore(STORE_KV);
       if (!db.objectStoreNames.contains(STORE_PDFS)) db.createObjectStore(STORE_PDFS);
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      req.result.onversionchange = () => { req.result.close(); dbPromise = null; };
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
-  });
+  }).catch(error => { dbPromise = null; throw error; });
   return dbPromise;
 }
 
+// Keep the v1 database and read old single-record libraries on first open.
+// One transaction covers the revision, the index and all modified notes.
 export async function idbGetLibrary() {
   const db = await openStorageDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_KV, 'readonly');
-    const req = tx.objectStore(STORE_KV).get('library');
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
+    const kv = tx.objectStore(STORE_KV);
+    const req = kv.get('library');
+    let result;
+    req.onsuccess = () => {
+      result = req.result || null;
+      if (!result?.splitNotes) return;
+      for (const note of [...result.notes, ...(result.trash || [])]) {
+        const read = kv.get('pages:' + note.id);
+        read.onsuccess = () => {
+          if (!Array.isArray(read.result)) { tx.abort(); return; }
+          note.pages = read.result;
+        };
+      }
+    };
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(tx.error || new Error('Không đọc được các trang đã lưu.'));
   });
 }
 
-export async function idbSetLibrary(lib) {
+export async function idbSetLibrary(lib, previous, revision, retainedPdfs = new Set()) {
   const db = await openStorageDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_KV, 'readwrite');
-    const req = tx.objectStore(STORE_KV).put(lib, 'library');
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || req.error);
+    const tx = db.transaction([STORE_KV, STORE_PDFS], 'readwrite');
+    const kv = tx.objectStore(STORE_KV);
+    const read = kv.get('revision');
+    let failure;
+    read.onsuccess = () => {
+      if ((read.result ?? 0) !== revision) {
+        failure = new DOMException('Sổ tay đã được sửa trong cửa sổ khác.', 'VersionError');
+        tx.abort();
+        return;
+      }
+      try {
+        const old = new Map([...(previous?.notes || []), ...(previous?.trash || [])].map(n => [n.id, n.pages]));
+        const oldPdfs = new Set();
+        for (const pages of old.values()) {
+          for (const p of pages) if (p.bg?.pdfId) oldPdfs.add(p.bg.pdfId);
+        }
+        const indexNote = ({ pages, ...meta }) => {
+          if (old.get(meta.id) !== pages) kv.put(pages, 'pages:' + meta.id);
+          for (const p of pages) oldPdfs.delete(p.bg?.pdfId);
+          old.delete(meta.id);
+          return meta;
+        };
+        const notes = lib.notes.map(indexNote);
+        const trash = (lib.trash || []).map(indexNote);
+        for (const id of old.keys()) kv.delete('pages:' + id);
+        for (const id of oldPdfs) if (!retainedPdfs.has(id)) tx.objectStore(STORE_PDFS).delete(id);
+        kv.put({ ...lib, notes, trash, splitNotes: true, revision: revision + 1 }, 'library');
+        kv.put(revision + 1, 'revision');
+      } catch (err) {
+        failure = err;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => resolve(revision + 1);
+    tx.onabort = () => reject(failure || tx.error || new Error('Không lưu được sổ tay.'));
   });
 }
 
@@ -52,7 +101,7 @@ export async function idbSavePdf(pdfId, buffer) {
     const tx = db.transaction(STORE_PDFS, 'readwrite');
     const req = tx.objectStore(STORE_PDFS).put(copy, pdfId);
     tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || req.error);
+    tx.onabort = () => reject(tx.error || req.error);
   });
 }
 
@@ -74,17 +123,7 @@ export async function idbDeletePdf(pdfId) {
     const tx = db.transaction(STORE_PDFS, 'readwrite');
     tx.objectStore(STORE_PDFS).delete(pdfId);
     tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || req.error);
-  });
-}
-
-export async function idbListPdfIds() {
-  const db = await openStorageDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PDFS, 'readonly');
-    const req = tx.objectStore(STORE_PDFS).getAllKeys();
-    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-    req.onerror = () => reject(req.error);
+    tx.onabort = () => reject(tx.error || req.error);
   });
 }
 

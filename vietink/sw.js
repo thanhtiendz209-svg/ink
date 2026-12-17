@@ -1,7 +1,8 @@
 'use strict';
 
 const cachePrefix = 'ink-study-web-shell-';
-const cacheName = cachePrefix + '0.36.0';
+importScripts('./pdf-assets.js');
+const cacheName = cachePrefix + '0.41.2';
 const home = new URL('./', self.registration.scope);
 const indexPage = new URL('index.html', home);
 
@@ -9,7 +10,8 @@ const CORE_ASSETS = [
   './',
   './index.html',
   './editor.css',
-  './app.js',
+  './study.css', './study.js', './sheets.js', './math.js',
+  './app.js', './toolbar.js',
   './editor.js',
   './storage.js',
   './install.js',
@@ -18,20 +20,19 @@ const CORE_ASSETS = [
   './icons/app-icon.png',
   './icons/app-icon-512.png',
   './icons/app-icon-maskable-512.png',
+  ...self.INK_PDF_ASSETS,
 ];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
-  event.waitUntil(
-    caches.open(cacheName).then((cache) =>
-      Promise.all(
-        CORE_ASSETS.map((asset) => {
-          const url = new URL(asset, home);
-          return cache.add(new Request(url.href, { cache: 'reload' })).catch(() => {});
-        }),
-      ),
-    ),
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    // Limit concurrent requests on the single-threaded Windows launcher.
+    for (let i = 0; i < CORE_ASSETS.length; i += 8) {
+      await cache.addAll(CORE_ASSETS.slice(i, i + 8).map(asset =>
+        new Request(new URL(asset, home), { cache: 'reload' })));
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -55,7 +56,7 @@ async function networkFirst(request) {
   } catch {
     const cache = await caches.open(cacheName);
     return (await cache.match(request, { ignoreSearch: true }))
-      || (await cache.match(indexPage.href))
+      || (request.mode === 'navigate' && await cache.match(indexPage.href))
       || Response.error();
   }
 }
@@ -77,14 +78,8 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== home.origin) {
-    // Cache PDF.js CDN assets once loaded so PDF import also works offline
-    if (url.hostname === 'cdn.jsdelivr.net' && url.pathname.includes('pdfjs-dist')) {
-      event.respondWith(cacheFirst(request));
-    }
-    return;
-  }
-  if (url.pathname.includes('/icons/')) {
+  if (url.origin !== home.origin || !url.pathname.startsWith(home.pathname)) return;
+  if (url.pathname.includes('/vendor/') || url.pathname.includes('/icons/')) {
     event.respondWith(cacheFirst(request));
     return;
   }
