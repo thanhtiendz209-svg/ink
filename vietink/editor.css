@@ -831,8 +831,6 @@ body.drag-over #stage::after {
 .fill-bucket .bucket-spill { fill: var(--bucket-fill, #e5e7eb); stroke: #334155; stroke-width: 1.2; stroke-linecap: round; opacity: .95; }
 .fill-bucket[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 .fill-bucket[aria-pressed="false"] .bucket-spill { opacity: 0; }
-#shape-fill-color { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.fill-bucket-hint { font-size: .71rem; color: var(--muted); width: 100%; margin: 0; }
 .shape-hint { margin: .5rem 0 0; font-size: .74rem; color: var(--muted); line-height: 1.35; }
 
 /* Paper & Background Color Panel */
@@ -1382,7 +1380,6 @@ body.drag-over #stage::after {
 #shape-groups button[aria-pressed=true] { color:var(--accent);background:var(--accent-soft) }
 .shape-grid { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .shape-cell { aspect-ratio:auto;min-height:3.9rem;gap:.15rem;padding:.4rem .1rem;font-size:.73rem;line-height:1.2 }
-.shape-setting { font-size:.83rem;display:flex;align-items:center;gap:.4rem;min-height:2.25rem }
 @media(min-width:641px) {
   #gap-dock { display:none }
 }
@@ -1453,4 +1450,43 @@ body.drag-over #stage::after {
 @media(max-width:360px) {
   #pin-choices svg {display:none}
   #toolbar-settings {padding-inline:.75rem}
+}
+/* Independent page controls. The zoom dock keeps its position. */
+#dock-toggle { flex:none;color:#38668b }
+#dock-toggle svg {transition:transform .2s}
+#dock-items { display:flex;align-items:center;min-width:0;gap:inherit;max-width:32rem;overflow:hidden;transition:max-width .24s ease-out,opacity .16s }
+.dock-left.is-collapsed { flex:none;gap:0 }
+.dock-left.is-collapsed #dock-items {max-width:0;opacity:0;pointer-events:none}
+.dock-left.is-collapsed #dock-toggle svg { transform:rotate(180deg) }
+#dock-items .page-nav,#dock-items #page-add,#dock-items #dock-save-is {flex:none}
+#dock-items .dock-note-badge {min-width:1.25rem}
+#dock-items .save-dot {flex:none}
+@media(max-width:640px){#dock-items{flex:1}}
+@media(max-width:374px){
+  #dock-items .dock-note-badge {padding:0;gap:0}
+  #dock-items .dock-identity {display:none}
+  #dock-items .page-label {min-width:0;max-width:3.7rem;padding-inline:.1rem}
+  .dock-left:not(.is-collapsed) #dock-items {overflow-x:auto;scrollbar-width:none}
+}
+@media(prefers-reduced-motion:reduce){#dock-items,#dock-toggle svg{transition:none}}
+#paper-canvas[data-tool=join] {cursor:crosshair}
+body:has(#join-bar:not([hidden])) .toast {bottom:calc(8.4rem + env(safe-area-inset-bottom));width:max-content}
+#dock-toggle[aria-expanded="true"]:not(:hover) {background:transparent;border-color:transparent}
+#join-bar {
+  position:fixed;z-index:44;left:50%;transform:translateX(-50%);
+  bottom:calc(4.4rem + env(safe-area-inset-bottom));display:flex;align-items:center;
+  background:var(--surface-solid);box-shadow:var(--shadow-md);border:1px solid var(--line);
+  width:max-content;max-width:calc(100vw - 1rem);justify-content:center;flex-wrap:wrap;
+  gap:.5rem;border-radius:14px;padding:.4rem .6rem;font-size:.86rem;white-space:nowrap
+}
+#join-bar label {display:flex;align-items:center;gap:.3rem;min-height:2rem;cursor:pointer}
+#join-bar input {width:1rem;height:1rem;margin:0;cursor:pointer}
+.point-mid {accent-color:#008465}
+.point-cross {accent-color:#cb5400}
+#join-bar select,#join-bar button {border:1px solid var(--line);padding:.5rem;border-radius:8px;background:var(--chrome)}
+#join-bar button {background:var(--accent);color:white}
+@media(max-width:620px){#join-bar strong{display:none}}
+@media(max-width:455px){
+  #join-bar {width:17rem;gap:.2rem .85rem}
+  body:has(#join-bar:not([hidden])) .toast {bottom:calc(10.4rem + env(safe-area-inset-bottom))}
 }

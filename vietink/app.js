@@ -1,6 +1,6 @@
-import { setupToolbar } from './toolbar.js?v=0.41.2';
-import { setupStudy } from './study.js?v=0.41.2';
-import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.41.2';
+import { setupToolbar } from './toolbar.js?v=0.43.0';
+import { setupStudy } from './study.js?v=0.43.0';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.43.0';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -82,7 +82,6 @@ const shapeNames = {
 };
 let shapeStroke = 'solid';
 let shapeFillMode = 'none';
-let shapeFillColor = '#c7d7ea';
 const spatialShapes = new Set(['cube', 'cylinder', 'cone', 'sphere', 'tetrahedron', 'pyramid', 'prism']);
 
 const colors = [
@@ -454,6 +453,7 @@ const initial = await openLibraryState();
 const editor = createEditor(canvas, {
   initial,
   onChange: renderState,
+  onMessage: showToast,
   onEditText: openTextOverlay,
   onPalmAutoEnabled: () => {
     syncPalmUi(true, true);
@@ -471,6 +471,12 @@ syncPalmUi(palmRejection);
 function activate(next) {
   if (next !== mode) eraserCursor.hidden = true;
   mode = next;
+  $('join-bar').hidden = next !== 'join';
+  if (next === 'join') {
+    $('join-style').value=editor.drawing.join.dashed?'dashed':'solid';
+    updateJoinStyle();
+    showToast('Kéo giữa hai chấm trên cùng một khối đa diện để nối.');
+  }
   const gapDock = $('gap-dock');
   if (gapDock) gapDock.setAttribute('aria-pressed', next === 'bg-stretch');
   const gapTool = $('gap-tool');
@@ -488,7 +494,7 @@ function activate(next) {
   }
   const shapeButton = $('shape-options');
   const shapeActive = Object.hasOwn(shapeNames, mode);
-  shapeButton.setAttribute('aria-pressed', shapeActive);
+  shapeButton.setAttribute('aria-pressed', shapeActive || mode === 'join');
   const shapeSvg = shapeButton.querySelector('svg');
   const shapeIcon = shapeStroke === 'dashed' && (shape === 'line' || shape === 'arrow') ? `${shape}_dashed` : shape;
   if (shapeSvg) shapeSvg.outerHTML = icon(shapeActive ? shapeIcon : 'shapes');
@@ -768,16 +774,13 @@ shapeCells.forEach((cell,i)=>{
 function pickFamily(family) {
   for (const b of all('#shape-groups button')) b.setAttribute('aria-pressed', b.dataset.group === family);
   for (const cell of shapeCells) cell.hidden = cell.dataset.family !== family;
+  $('join-tool').hidden = family !== 'solid';
+  if (family !== 'solid' && mode === 'join') activate(nib);
   document.querySelector('.shape-hint').hidden = family !== 'solid';
   document.querySelector('.fill-row').hidden = family === 'lines';
 }
 for(const b of all('#shape-groups button')) b.onclick = () => pickFamily(b.dataset.group);
 pickFamily('lines');
-$('choose-fill').onclick = openBucketColorPicker;
-for(const key of ['snap','labels']) {
-  const box = $('shape-'+key);
-  box.onchange=()=>editor.drawing[key]=box.checked;
-}
 for (const button of shapeCells) {
   button.onclick = () => {
     shape = button.dataset.shape;
@@ -797,7 +800,6 @@ for (const button of shapeCells) {
 
 function currentShapeFill() {
   if (shapeFillMode === 'pen') return brushes[nib].color;
-  if (shapeFillMode === 'custom') return shapeFillColor;
   return null;
 }
 
@@ -806,15 +808,7 @@ function updateBucketUI() {
   if (!btn) return;
   const on = shapeFillMode !== 'none';
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  let color = '#e5e7eb';
-  if (on) {
-    color = shapeFillMode === 'custom' ? shapeFillColor : brushes[nib].color;
-  } else if (fillColorInput?.dataset.userPicked) {
-    color = shapeFillColor;
-  } else {
-    color = brushes[nib].color;
-  }
-  btn.style.setProperty('--bucket-fill', color);
+  btn.style.setProperty('--bucket-fill', brushes[nib].color);
   const label = btn.querySelector('.fill-bucket-label');
   if (label) label.textContent = on ? 'Đang tô' : 'Không tô';
 }
@@ -830,54 +824,11 @@ function applyShapeStyle() {
   updateBucketUI();
 }
 
-const fillBucket = $('fill-bucket');
-const fillColorInput = $('shape-fill-color');
-let bucketClickTimer = 0;
-let bucketClickCount = 0;
-
-function toggleBucketFill() {
-  if (shapeFillMode === 'none') {
-    shapeFillMode = fillColorInput?.dataset.userPicked ? 'custom' : 'pen';
-  } else {
-    shapeFillMode = 'none';
-  }
+$('fill-bucket').onclick = () => {
+  shapeFillMode = shapeFillMode === 'none' ? 'pen' : 'none';
   applyShapeStyle();
   if (Object.hasOwn(shapeNames, mode)) activate(shape);
-}
-
-function openBucketColorPicker() {
-  if (!fillColorInput) return;
-  const current = shapeFillMode === 'custom' ? shapeFillColor : brushes[nib].color;
-  if (/^#[0-9a-fA-F]{6}$/.test(current)) fillColorInput.value = current;
-  fillColorInput.click();
-}
-
-if (fillBucket) {
-  fillBucket.addEventListener('click', (event) => {
-    event.preventDefault();
-    bucketClickCount += 1;
-    if (bucketClickCount === 1) {
-      bucketClickTimer = window.setTimeout(() => {
-        bucketClickCount = 0;
-        toggleBucketFill();
-      }, 280);
-    } else if (bucketClickCount >= 2) {
-      window.clearTimeout(bucketClickTimer);
-      bucketClickCount = 0;
-      if (shapeFillMode === 'none') shapeFillMode = 'custom';
-      openBucketColorPicker();
-    }
-  });
-}
-if (fillColorInput) {
-  fillColorInput.oninput = (event) => {
-    shapeFillColor = event.target.value;
-    fillColorInput.dataset.userPicked = '1';
-    shapeFillMode = 'custom';
-    applyShapeStyle();
-    if (Object.hasOwn(shapeNames, mode)) activate(shape);
-  };
-}
+};
 
 $('stroke-width').oninput = (event) => {
   brushes[nib].width = Number(event.target.value);
@@ -1008,6 +959,35 @@ if ($('sel-width-up')) {
     editor.restyleSelection?.({ width: selWidth });
   };
 }
+function updateJoinStyle() {
+  const style=$('join-style').value;
+  for (const id of ['join-mid','join-cross']) $(id).disabled = style==='remove';
+  editor.setJoinStyle({
+    midpoints:$('join-mid').checked, intersections:$('join-cross').checked,
+    dashed:style==='dashed', remove:style==='remove'
+  });
+  if(style==='remove') showToast('Chạm vào đường nối muốn xóa.');
+}
+$('join-style').onchange=updateJoinStyle;
+$('join-mid').onchange=$('join-cross').onchange=updateJoinStyle;
+$('join-done').onclick=()=>activate(nib);
+
+const dockKey='ink-study-page-dock';
+function setDockCollapsed(collapsed) {
+  const toggle=$('dock-toggle');
+  toggle.parentElement.classList.toggle('is-collapsed',collapsed);
+  toggle.setAttribute('aria-expanded',String(!collapsed));
+  toggle.title=collapsed?'Mở thanh trang':'Thu gọn thanh trang';
+  toggle.setAttribute('aria-label',toggle.title);
+  $('dock-items').inert=collapsed;
+}
+try { setDockCollapsed(localStorage.getItem(dockKey)==='closed'); }
+catch { setDockCollapsed(false); }
+$('dock-toggle').onclick=()=>{
+  const collapsed=!$('dock-toggle').parentElement.classList.contains('is-collapsed');
+  setDockCollapsed(collapsed);
+  try {localStorage.setItem(dockKey,collapsed?'closed':'open');} catch {}
+};
 $('page-prev').onclick = () => editor.jumpToPageNumber(state.sheetIndex);
 $('page-next').onclick = () => editor.jumpToPageNumber(state.sheetIndex + 2);
 $('page-add').onclick = () => editor.addPage(true);
@@ -1130,6 +1110,7 @@ document.addEventListener('keydown', (event) => {
     }
     if (!$('doc-sheet').hidden) { closeDocSheet(); return; }
     if (openedPanel) closePanel(true);
+    else if (mode==='join') activate(nib);
     else editor.clearSelection();
     return;
   }
@@ -1775,7 +1756,7 @@ function forceChromeInteractive() {
     eraserCursor.style.height = '';
     eraserCursor.style.transform = '';
   }
-  document.querySelectorAll('.tool[aria-expanded="true"]').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+  document.querySelectorAll('.tool[aria-expanded="true"]:not(#dock-toggle)').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
   openedPanel = null;
 }
 forceChromeInteractive();

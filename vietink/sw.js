@@ -2,7 +2,7 @@
 
 const cachePrefix = 'ink-study-web-shell-';
 importScripts('./pdf-assets.js');
-const cacheName = cachePrefix + '0.41.2';
+const cacheName = cachePrefix + '0.43.0';
 const home = new URL('./', self.registration.scope);
 const indexPage = new URL('index.html', home);
 

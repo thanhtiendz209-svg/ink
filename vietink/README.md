@@ -1,4 +1,4 @@
-# Ink Study · Bản web 0.41.2
+# Ink Study · Bản web 0.43.0
 
 Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng dụng web (PWA). Sổ và ghi chú được lưu trong trình duyệt trên thiết bị đang dùng. Đưa mã lên GitHub chỉ cập nhật ứng dụng. Muốn chuyển bài giữa các máy, hãy xuất tệp ghi chú hoặc bản sao lưu.
 
@@ -9,15 +9,23 @@ Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng d�
 - Thùng rác nằm ở màn hình danh sách sổ. Mỗi ghi chú hiện thời điểm hết hạn sau 7 ngày. Nếu ứng dụng đang đóng, ghi chú quá hạn được dọn khi mở lại. Có thể xóa vĩnh viễn từng mục hoặc dọn sạch sau khi xác nhận.
 - Gõ từ khóa có dấu hoặc không dấu để tìm tên sổ, tiêu đề, thẻ hoặc văn bản đã gõ. Chọn **⋯ → Phân loại** để gán môn và chương rồi dùng **Bộ lọc** trong sổ.
 
+## Thanh trang và công cụ Toán
+
+- Bấm mũi tên ở bên trái tên ghi chú để thu gọn hoặc mở lại thanh trang. Ứng dụng nhớ lựa chọn trên trình duyệt này. Thanh thu phóng vẫn giữ nguyên.
+- Trong **Toán → Đồ thị hàm số**, dùng **a/b** để nhập phân số. Nhập tử rồi bấm **Tiếp** để sang mẫu. Với **ⁿ√**, nhập bậc căn rồi bấm **Tiếp** để nhập biểu thức dưới căn. **SHIFT** đổi các phím có chức năng phụ cho một lần bấm. Phím **DEL** xóa bên trái con trỏ.
+- Trên giấy, vẽ hình hộp, hình chóp, tứ diện hoặc lăng trụ. Mở **Hình → Không gian → Hình Không Gian** và kéo giữa hai chấm của cùng một khối. Chọn **Xóa đường** rồi chạm vào đường nối để xóa. Bấm **Xong** để quay lại bút viết.
+- Trong **Toán → Hình không gian 3D**, kéo giữa các chấm để nối, kéo ở chỗ trống để xoay. Chọn đường có dấu × để xóa hoặc dùng **Hoàn tác nối**. Hãy chỉnh trước khi chèn vì hình 3D được chèn dưới dạng ảnh.
+- Chấm xanh dương là đỉnh, xanh lục là trung điểm và cam là giao điểm. Bật hoặc tắt từng loại điểm phụ mà vẫn giữ các đường đã nối. Mỗi khối hỗ trợ tối đa 96 đường nối. Cả trên giấy và trong Toán 3D, hai đoạn phải thật sự cắt nhau trong không gian mới tạo giao điểm.
+
 ## Viết, vẽ và chèn tài liệu
 
 - Mở **+ → Tùy chỉnh thanh công cụ** để đổi 4 màu nhanh và chọn các nút muốn hiện. Bấm **Áp dụng** để ghi nhớ trên trình duyệt. Bấm **Mặc định → Áp dụng** để đặt lại. Các công cụ không đủ chỗ nằm trong **+**.
 - Nhấp chuột phải vào một màu nhanh hoặc chọn **Chỉnh bút → Đổi màu**. Chạm màu để dùng ngay.
 - Vẽ một nét gần thẳng rồi giữ yên đầu bút 1,5 giây để nắn thẳng. Có thể kéo chỉnh đầu nét trước khi nhấc bút. Nét vẫn dùng loại bút, màu và độ dày đang viết.
 
-- Nút **+** trên thanh công cụ cho phép chèn ảnh và PDF. Trên điện thoại, đây cũng là nơi mở công cụ chữ và Toán. Trong **Hình**, chọn đường nét, hình phẳng hoặc hình không gian. Có thể bật bắt điểm và tự đặt tên đỉnh.
+- Nút **+** trên thanh công cụ cho phép chèn ảnh và PDF. Trên điện thoại, đây cũng là nơi mở công cụ chữ và Toán. Trong **Hình**, chọn đường nét, hình phẳng hoặc hình không gian. Bật xô tô để dùng màu của bút hiện tại.
 - Trong **Toán → Đồ thị hàm số**, nhập biểu thức sau y = hoặc dùng bàn phím ký hiệu. Bấm **+ Thêm hàm** để so sánh tối đa ba hàm. Dùng dấu chấm thập phân và radian. **AC** xóa nội dung ô đang chọn. **Đặt lại** đưa đồ thị và phạm vi trục về mặc định.
-- Với hình 3D, kéo hình để xoay. Mở từng nhóm để chỉnh mặt cắt, khai triển, màu hoặc góc xoay. Hình chèn vào bài là ảnh có thể di chuyển và đổi kích thước.
+- Với hình 3D, kéo hình để xoay. Mở từng nhóm để chỉnh mặt cắt, khai triển, độ đậm của các mặt hoặc góc xoay. Hình chèn vào bài là ảnh có thể di chuyển và đổi kích thước.
 - Chọn tất cả hoặc một số trang PDF, chẳng hạn `1-5, 8, 10-12`. Sau khi chèn có thể viết ngay. Hai mũi tên chuyển từng trang. Chạm số trang để mở mục lục và xem số trang trong bản gốc.
 - Để thêm chỗ viết, chọn **☰ → Chỉnh nền PDF → Chèn / Xóa khoảng**, kéo xuống rồi bấm **Xong**. Các trang trong một lần chèn nằm trên cùng nền liên tục. Gỡ nền áp dụng cho cả nhóm.
 

@@ -130,11 +130,49 @@
 #study .st-menu button {display:block;width:100%;text-align:left;border:0}
 #study .st-menu .st-remove {color:#b12336}
 #study .st-menu .st-remove:hover {background:#ffebee}
-#m-keys {display:grid; grid-template-columns:repeat(6,minmax(0,1fr));gap:.28rem}
-#study #m-keys button {padding:.32rem .08rem;min-height:39px;font:600 1rem/1.2 "Segoe UI",sans-serif;touch-action:manipulation}
-#study #m-keys button:nth-child(-n+12),#study #m-keys button:nth-child(6n+4) {color:#0d5e9f;background:#eef6ff}
-#study #m-keys button:last-child {color:#ac2837}
-#study #m-keys button:is(:hover,:active) {background:#d2e9ff}
+
+/* Scientific keys and a separate five-column number pad. */
+.calculator {background:#25364e;border-radius:17px;padding:.7rem;box-shadow:inset 0 -3px 0 #15263e}
+#m-formula {
+  display:flex;align-items:center;min-height:4.2rem;overflow:auto;
+  padding:.45rem .6rem;border-radius:8px;background:#e9f4e8;color:#132f31;
+  box-shadow:inset 0 2px 4px #10283740;font:1.14rem Cambria,Georgia,serif;white-space:nowrap
+}
+#m-formula math {font-size:1.2rem}
+#m-keys {margin-top:.7rem;display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:.38rem 0;margin-inline:-.12rem}
+#study #m-keys button {
+  grid-column:span 5;padding:.25rem 0;margin-inline:.13rem;min-height:36px;min-width:0;
+  font:600 .92rem/1.15 "Segoe UI",sans-serif;touch-action:manipulation;
+  background:#425975;color:white;border:1px solid #58718d;box-shadow:0 2px 0 #112033;border-radius:8px
+}
+#study #m-keys .digit {grid-column:span 6;background:#f8fbff;border-color:#fff;color:#162c47;font-size:1.02rem}
+#study #m-keys button:nth-child(n+25):nth-child(-n+29){margin-top:.28rem}
+#study #m-keys .clear {color:white;background:#b6403d;border-color:#d65d55;font-size:.85rem}
+#study #m-keys .advance {grid-column:span 12;background:#1575b6;border-color:#3894c9;color:white}
+#study #m-keys #m-shift {background:#ffe3a1;color:#663b00;border-color:#ffe3a1;font-size:.69rem}
+#study #m-keys #m-shift[aria-pressed=true],#study #m-keys .alternate {background:#ffc54d;color:#382500}
+#study #m-keys button:hover {filter:brightness(1.13)}
+#study #m-keys button:active {transform:translateY(2px);box-shadow:none;filter:brightness(.9)}
+#study #m-keys button:focus-visible {outline:2px solid #ffd378;outline-offset:1px}
+#study #m-key-hint {font-size:.8rem}
+@media(min-width:761px){.st-work {grid-template-columns:minmax(324px,36%) minmax(0,1fr)}}
+@media(max-width:355px){.calculator{padding:.45rem}#study #m-keys #m-shift{font-size:.62rem}}
+.st-paper {position:relative}
+#m-corners {position:absolute;inset:0;pointer-events:none}
+#m-corners i {
+  position:absolute;width:11px;height:11px;transform:translate(-50%,-50%);
+  border-radius:50%;border:2px solid #1167af;background:#fff;box-shadow:0 0 0 1px #ffffffbf
+}
+#m-corners i[data-kind=mid] {border-color:#008465;width:9px;height:9px}
+#m-corners i[data-kind=cross] {border-color:#cb5400;width:10px;height:10px}
+#m-corners i.hot[data-kind] {background:#ffb31f;width:15px;height:15px;z-index:1}
+#study #m-mid {accent-color:#008465}
+#study #m-cross {accent-color:#cb5400}
+#m-link-options {border-radius:10px;background:#f0f6fc;padding:.55rem}
+#study #m-link-options button {font-size:.8rem;padding:.35rem .5rem}
+#m-lines:not(:empty){margin-top:.45rem}
+#study #m-undo-line:disabled{opacity:.55}
+
 #study #m-f {font-size:1.1rem;line-height:1.4}
 @media(max-width:760px) {
   #study.st-home #st-body {width:92%}
@@ -142,7 +180,6 @@
   #study .st-book {padding:1rem}
   .st-cover {width:55px;height:68px}
   #study .st-lead {gap:.6rem}
-  #study #m-keys button {font-size:.94rem}
   #study .st-controls {padding:.72rem}
   #study[data-page="math"] .st-work {gap:.4rem}
   #study .st-work>div:last-child {order:-1}

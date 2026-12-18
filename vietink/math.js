@@ -1,60 +1,80 @@
-// Arithmetic grammar only. The expression is never run as JavaScript.
-export function expression(source) {
-  const input = source.toLowerCase().replace(/\s/g,'').replace(/π/g,'pi').replace(/²/g,'^2').replace(/³/g,'^3').replace(/−/g,'-').replace(/×/g,'*').replace(/÷/g,'/').replace(/√/g,'sqrt');
-  const tokens = input.match(/\d*\.?\d+|sqrt|sin|cos|tan|abs|exp|log|ln|pi|[xe()+*/^-]/g) || [];
-  const fail = () => { throw Error('Kiểm tra hàm số, ví dụ x^2 - 2 hoặc sin(x).'); };
-  if (tokens.join('') !== input || !tokens.length || tokens.length > 160) fail();
-  const functions = { sqrt:Math.sqrt, sin:Math.sin, cos:Math.cos, tan:Math.tan,
-    abs:Math.abs, exp:Math.exp, log:Math.log10, ln:Math.log };
-  let i = 0;
-  function accept(t) { if (tokens[i] === t) { i++; return true; } return false; }
-  function group() {
-    if (!accept('(')) fail();
-    const value = sum();
-    if (!accept(')')) fail();
-    return value;
-  }
-  function atom() {
-    if (accept('x')) return x => x;
-    if (accept('pi')) return () => Math.PI;
-    if (accept('e')) return () => Math.E;
-    if (tokens[i] === '(') return group();
-    const t = tokens[i++];
-    if (Object.hasOwn(functions,t)) {
-      const a = group();
-      return x => functions[t](a(x));
+import { constructionPoints, sameSegment } from './sheets.js?v=0.43.0';
+
+// One grammar for evaluation and display. Only recognized tokens go into MathML.
+export function expression(source, display=false) {
+  const input=source.toLowerCase().replace(/\s/g,'').replace(/π/g,'pi').replace(/²/g,'^2').replace(/³/g,'^3')
+    .replace(/−/g,'-').replace(/×/g,'*').replace(/÷/g,'/').replace(/√/g,'sqrt').replace(/∛/g,'cbrt');
+  const tokens=input.match(/\d*\.?\d+|sqrt|cbrt|root|asin|acos|atan|sin|cos|tan|abs|exp|log|ln|pi|[xe(),+*/^-]/g)||[];
+  const fail=()=>{throw Error('Kiểm tra hàm số, ví dụ x^2 − 2 hoặc sin(x).');};
+  if(tokens.join('')!==input || !tokens.length || tokens.length>160) fail();
+  const functions={sqrt:Math.sqrt,cbrt:Math.cbrt,sin:Math.sin,cos:Math.cos,tan:Math.tan,
+    asin:Math.asin,acos:Math.acos,atan:Math.atan,abs:Math.abs,exp:Math.exp,log:Math.log10,ln:Math.log};
+  let i=0;
+  function accept(t){if(tokens[i]!==t) return false;i++;return true;}
+  function requireToken(t){if(!accept(t)) fail();}
+  const row=body=>'<mrow>'+body+'</mrow>';
+  const wrap=a=>row('<mo>(</mo>'+a+'<mo>)</mo>');
+  const unwrap=a=>a.startsWith('<mrow><mo>(</mo>') && a.endsWith('<mo>)</mo></mrow>') ?
+    a.slice('<mrow><mo>(</mo>'.length,-'<mo>)</mo></mrow>'.length) : a;
+  function atom(){
+    const t=tokens[i++];
+    if(t==='x') return display?'<mi>x</mi>':x=>x;
+    if(t==='pi') return display?'<mi>π</mi>':()=>Math.PI;
+    if(t==='e') return display?'<mi>e</mi>':()=>Math.E;
+    if(t==='('){
+      const a=sum();requireToken(')');
+      return display?wrap(a):a;
     }
-    if (!Number.isFinite(Number(t))) fail();
-    return () => Number(t);
+    if(t==='root'){
+      requireToken('(');const n=sum();requireToken(',');const a=sum();requireToken(')');
+      if(display) return '<mroot>'+a+n+'</mroot>';
+      return x=>{
+        const degree=n(x),v=a(x);
+        if(!Number.isSafeInteger(degree)||degree<1) return NaN;
+        return v<0 && degree%2 ? -((-v)**(1/degree)) : v**(1/degree);
+      };
+    }
+    if(Object.hasOwn(functions,t)){
+      requireToken('(');const a=sum();requireToken(')');
+      if(!display) return x=>functions[t](a(x));
+      if(t==='sqrt')return '<msqrt>'+a+'</msqrt>';
+      if(t==='cbrt')return '<mroot>'+a+'<mn>3</mn></mroot>';
+      if(t==='abs')return row('<mo>|</mo>'+a+'<mo>|</mo>');
+      return row('<mi>'+t+'</mi>'+wrap(a));
+    }
+    if(!Number.isFinite(Number(t))) fail();
+    return display?'<mn>'+t+'</mn>':()=>Number(t);
   }
-  function unary() {
-    if (accept('-')) { const a = unary(); return x => -a(x); }
-    if (accept('+')) return unary();
-    const a = atom();
-    if (!accept('^')) return a;
-    const b = unary();
-    return x => a(x) ** b(x);
+  function unary(){
+    if(accept('-')){const a=unary();return display?row('<mo>−</mo>'+a):x=>-a(x);}
+    if(accept('+'))return unary();
+    const a=atom();
+    if(!accept('^'))return a;
+    const b=unary();
+    return display?'<msup>'+a+unwrap(b)+'</msup>':x=>a(x)**b(x);
   }
-  function product() {
-    let result = unary();
-    while (i < tokens.length && ![')', '+', '-'].includes(tokens[i])) {
-      const divide = accept('/');
-      if (!divide && !accept('*') && /^[\d.]/.test(tokens[i]) && /^[\d.]/.test(tokens[i-1])) fail();
-      const a = result, b = unary();
-      result = divide ? x => a(x)/b(x) : x => a(x)*b(x);
+  function product(){
+    let result=unary();
+    while(i<tokens.length&&![')',',','+','-'].includes(tokens[i])){
+      const divide=accept('/'), times=!divide&&accept('*');
+      if(!divide&&!times&&/^[\d.]/.test(tokens[i])&&/^[\d.]/.test(tokens[i-1]))fail();
+      const a=result,b=unary();
+      if(display) result=divide?'<mfrac>'+unwrap(a)+unwrap(b)+'</mfrac>':row(a+(times?'<mo>×</mo>':'')+b);
+      else result=divide?x=>a(x)/b(x):x=>a(x)*b(x);
     }
     return result;
   }
-  function sum() {
-    let result = product();
-    while (['+', '-'].includes(tokens[i])) {
-      const plus = tokens[i++] === '+', a = result, b = product();
-      result = plus ? x => a(x)+b(x) : x => a(x)-b(x);
+  function sum(){
+    let result=product();
+    while(['+','-'].includes(tokens[i])){
+      const plus=tokens[i++]==='+',a=result,b=product();
+      if(display)result=row(a+'<mo>'+(plus?'+':'−')+'</mo>'+b);
+      else result=plus?x=>a(x)+b(x):x=>a(x)-b(x);
     }
     return result;
   }
-  const f = sum();
-  if (i !== tokens.length) fail();
+  const f=sum();
+  if(i!==tokens.length)fail();
   return f;
 }
 
@@ -123,7 +143,8 @@ const solids = {
     faces:[[0,2,1],[3,4,5],[0,1,4,3],[1,2,5,4],[2,0,3,5]] }
 };
 const colors=['#3399ed','#e8ad41','#17b396','#8e82e8','#e47575','#61bce9'];
-function solid(c, $, palette) {
+const joinColor='#e24436';
+function solid(c, $, palette, lines) {
   const kind=$('solid').value, {v,faces}=solids[kind], cube=kind==='cube', pyramid=kind==='pyramid';
   const a=+$('spin').value*.017453293, b=+$('tilt').value*.017453293;
   const project=([x,y,z]) => {
@@ -158,23 +179,37 @@ function solid(c, $, palette) {
     const front=ps.reduce((s,[x,y],j)=>{const [u,v]=ps[(j+1)%ps.length];return s+x*v-y*u;},0)<0;
     face.forEach((u,j)=>{
       const t=face[(j+1)%face.length], key=[u,t].sort().join('-');
-      edges.set(key,{line:[pts[u],pts[t]],seen:front||!!edges.get(key)?.seen});
+      edges.set(key,{a:u,b:t,line:[pts[u],pts[t]],seen:front||!!edges.get(key)?.seen});
     });
     return { i, ps, depth:ps.reduce((s,p)=>s+p[2],0)/ps.length };
   }).sort((a,b)=>a.depth-b.depth);
   for(const f of ordered) poly(f.ps,f.i);
-  for(const {line,seen} of edges.values()) if(seen || $('hidden').checked) stroke(c,line,ink,!seen,seen?2.6:1.7);
-  if($('height').checked) {
-    const top=project([0,0,pyramid?1.45:1]),bottom=project([0,0,-1]);
-    stroke(c,[bottom,top],'#ba4030',true); label(c,'O',bottom[0]+5,bottom[1]+15);
+  const segments=[];
+  for(const edge of edges.values()) if(edge.seen || $('hidden').checked) {
+    stroke(c,edge.line,ink,!edge.seen,edge.seen?2.6:1.7);
+    segments.push(edge);
   }
-  if($('diag').checked) stroke(c,[pts[0],pts[cube?6:pyramid?2:4]],'#773eb4',true);
+  if($('height').checked) {
+    const a=[0,0,-1], b=[0,0,pyramid?1.45:1];
+    stroke(c,[project(a),project(b)],'#ba4030',true);
+    segments.push({a,b});
+  }
+  if($('diag').checked) {
+    const b=cube?6:pyramid?2:4;
+    stroke(c,[pts[0],pts[b]],'#773eb4',true);
+    segments.push({a:0,b});
+  }
   if($('cut').checked) {
     const t=+$('level').value/100;
-    const section=v.slice(0, cube || pyramid?4:3).map(([x,y])=>project([x*(pyramid?1-t:1),y*(pyramid?1-t:1),-1+(pyramid?2.45:2)*t]));
+    const slice=v.slice(0, cube || pyramid?4:3).map(([x,y])=>[x*(pyramid?1-t:1),y*(pyramid?1-t:1),-1+(pyramid?2.45:2)*t]);
+    slice.forEach((a,i)=>segments.push({a,b:slice[(i+1)%slice.length]}));
+    const section=slice.map(project);
     stroke(c,[...section,section[0]],'#e65721',false,3); c.fillStyle='#ff912455'; c.fill();
   }
-  if($('names').checked) pts.forEach(([x,y],i)=>label(c,pyramid && i===4?'S':'ABCDEFGH'[i],x+(x<360?-19:6),y+(y<240?-6:20),21));
+  for(const line of lines) stroke(c,[project(line.a),project(line.b)],joinColor,line.dashed,3);
+  return constructionPoints(v,segments,lines,{
+    midpoints:$('mid').checked, intersections:$('cross').checked
+  }).map(({point,kind})=>({point,kind,xy:project(point)}));
 }
 
 export function mathPanel({root, editor, insert, message}) {
@@ -191,16 +226,27 @@ export function mathPanel({root, editor, insert, message}) {
       <div id="m-graph">
           <div id="m-functions"></div>
           <div class="st-row"><button id="m-add">+ Thêm hàm</button><button id="m-reset">Đặt lại</button></div>
-        <div id="m-keys" role="group" aria-label="Bàn phím hàm số"></div>
-          <p>Tối đa 3 hàm. Góc lượng giác tính bằng radian.</p>
+        <div class="calculator">
+          <div id="m-formula" aria-label="Xem trước hàm số"></div>
+          <div id="m-keys" role="group" aria-label="Bàn phím hàm số"></div>
+        </div>
+        <p id="m-key-hint"></p>
       </div>
       <label id="m-rangebox">Phạm vi trục x <output id="m-value"></output>
         <input id="m-range" type="range" min="2" max="30" value="8"></label>
       <div id="m-space">
         <select id="m-solid" aria-label="Loại khối"><option value="cube">Lập phương</option><option value="pyramid">Chóp tứ giác đều</option><option value="prism">Lăng trụ tam giác</option></select>
+        <div id="m-link-options">
+          <div class="st-row">
+            <label class="point-mid"><input type="checkbox" id="m-mid" checked> Trung điểm</label>
+            <label class="point-cross"><input type="checkbox" id="m-cross" checked> Giao điểm</label>
+            <label><input type="checkbox" id="m-line-dash"> Nét đứt</label>
+            <button id="m-undo-line">Hoàn tác nối</button>
+          </div>
+          <div id="m-lines" class="st-row"></div>
+        </div>
         <div class="st-row">
           <label><input type="checkbox" id="m-hidden" checked> Nét khuất</label>
-          <label><input type="checkbox" id="m-names" checked> Tên đỉnh</label>
           <label><input type="checkbox" id="m-height"> Đường cao</label>
           <label><input type="checkbox" id="m-diag"> Đường chéo</label>
           </div>
@@ -211,9 +257,9 @@ export function mathPanel({root, editor, insert, message}) {
         </div>
         <label id="m-levelbox">Vị trí mặt cắt<input type="range" id="m-level" min="1" max="99" value="50"></label>
           </details>
-          <details><summary>Màu các mặt và độ đậm</summary>
+          <details><summary>Hiển thị mặt và độ đậm</summary>
         <label>Độ đậm màu mặt<input type="range" id="m-opacity" min="0" max="100" value="24"></label>
-        <p>Hiện và tô màu từng mặt</p><div class="st-row" id="m-faces"></div>
+        <p>Chọn mặt hiển thị</p><div class="st-row" id="m-faces"></div>
           </details>
           <details><summary>Góc xoay</summary>
         <label>Xoay ngang<input type="range" id="m-spin" min="-180" max="180" value="-32"></label>
@@ -221,7 +267,7 @@ export function mathPanel({root, editor, insert, message}) {
           </details>
       </div>
     </section>
-    <div><div class="st-paper"><canvas id="m-canvas" aria-label="Xem trước hình toán học"></canvas></div>
+    <div><div class="st-paper"><canvas id="m-canvas" aria-label="Xem trước hình toán học"></canvas><div id="m-corners" aria-hidden="true"></div></div>
     <p id="m-hint" role="status"></p></div>
   </div>`;
   const $=id=>root.querySelector('#m-'+id);
@@ -232,6 +278,7 @@ export function mathPanel({root, editor, insert, message}) {
   function choose(input) {
     field=input;
     for(const f of fields()) f.parentElement.classList.toggle('is-current',f===input);
+    preview();
   }
   function syncFields() {
     const inputs=fields();
@@ -252,6 +299,7 @@ export function mathPanel({root, editor, insert, message}) {
     const input=row.querySelector('input');
     input.value=value;
     input.onfocus=()=>choose(input);
+    input.onkeyup=input.onclick=()=>{if(field===input)preview();};
     input.oninput=()=>{
       const parts=input.value.split(';');
       if(parts.length===1) return;
@@ -272,6 +320,7 @@ export function mathPanel({root, editor, insert, message}) {
     input.setSelectionRange(value.length,value.length);
   }
   function resetGraph() {
+    setShift(false);
     container.replaceChildren();
     addField('x² − 2');
     $('range').value=8;
@@ -285,63 +334,115 @@ export function mathPanel({root, editor, insert, message}) {
   };
   $('reset').onclick=resetGraph;
   addField('x² − 2');
-  const keys = [
-    ['x'], ['x²','²'], ['x³','³'], ['xʸ','^'], ['√','sqrt'], ['|x|','abs'],
-    ['sin'], ['cos'], ['tan'], ['ln'], ['log'], ['exp'],
-    ['7'], ['8'], ['9'], ['÷'], ['('], [')'],
-    ['4'], ['5'], ['6'], ['×'], ['π'], ['e'],
-    ['1'], ['2'], ['3'], ['−'], ['←'], ['→'],
-    ['0'], ['.'], ['1/x','1/'], ['+'], ['⌫'], ['AC']
+  let shifted=false;
+  const keys=[
+    ['SHIFT'],['←'],['→'],['('],[')'],['x'],
+    ['a/b'],['√','sqrt','∛','cbrt'],['∛','cbrt'],['ⁿ√','root'],['x²','²','x³','³'],['xʸ','^'],
+    ['sin','sin','sin⁻¹','asin'],['cos','cos','cos⁻¹','acos'],['tan','tan','tan⁻¹','atan'],
+    ['log','log','10ˣ','ten'],['ln','ln','eˣ','exp'],['|x|','abs'],
+    ['x³','³'],['1/x'],['π'],['e'],['exp'],[','],
+    ['7'],['8'],['9'],['DEL'],['AC'],
+    ['4'],['5'],['6'],['×'],['÷'],
+    ['1'],['2'],['3'],['+'],['−'],
+    ['0'],['.'],['(−)','−'],['Tiếp']
   ];
-  const hints = { 'x²':'Bình phương', 'x³':'Lập phương', 'xʸ':'Lũy thừa', '√':'Căn bậc hai',
-    '|x|':'Giá trị tuyệt đối', '←':'Sang trái', '→':'Sang phải',
-    '⌫':'Xóa bên trái', 'AC':'Xóa hàm đang nhập', '1/x':'Nghịch đảo', log:'Logarit cơ số 10', ln:'Logarit tự nhiên' };
-  for (const [key, token = key] of keys) {
-    const btn = document.createElement('button');
+  const hints={'a/b':'Phân số','x²':'Bình phương','x³':'Lập phương','xʸ':'Lũy thừa',
+    '√':'Căn bậc hai','∛':'Căn bậc ba','ⁿ√':'Căn bậc n, nhập bậc rồi bấm Tiếp',
+    '|x|':'Giá trị tuyệt đối','←':'Sang trái','→':'Sang phải',DEL:'Xóa bên trái',AC:'Xóa ô đang nhập',
+    '1/x':'Nghịch đảo',log:'Logarit cơ số 10',ln:'Logarit tự nhiên',SHIFT:'Đổi chức năng phím',
+    'Tiếp':'Sang ô tiếp theo hoặc ra khỏi ngoặc',',':'Ngăn cách bậc căn và biểu thức'};
+  function preview(){
+    const screen=$('formula');
+    try {
+      const math=expression(field.value,true);
+      screen.innerHTML='<math displaystyle="true"><mi>y</mi><mo>=</mo>'+math+'</math>';
+    } catch {
+      const pos=field.selectionStart;
+      screen.textContent='y = '+field.value.slice(0,pos)+'│'+field.value.slice(pos);
+    }
+    screen.title=field.value;
+  }
+  const buttons=keys.map(([key,token=key,alt,other],i)=>{
+    const btn=document.createElement('button');
     btn.type='button';
-    btn.textContent=key;
-    btn.title=hints[key] || key;
-    btn.onpointerdown = e => e.preventDefault();
-    btn.onclick = () => {
-      let a = field.selectionStart, b = field.selectionEnd;
-      const selected = field.value.slice(a,b);
-      let string = token;
-      if (key === '←' || key === '→') {
-        const pos = key === '←' ? (selected ? a : Math.max(0,a-1)) : (selected ? b : Math.min(field.value.length,b+1));
-        field.setSelectionRange(pos,pos);
-        return;
-      }
-      if (key === 'AC') { a=0; b=field.value.length; string=''; }
-      else if (key==='1/x') string='(1/('+(selected||'x')+'))';
-      else if (key === '⌫') { if (!selected) a=Math.max(0,a-1); string=''; }
-      else if (key === ')' && !selected && field.value[a] === ')') {
-        field.setSelectionRange(a+1,a+1); return;
-      } else if (['²','³','^'].includes(token)) {
-        const needsBase = !a || /[+×÷*/−^(;\-]$/.test(field.value.slice(0,a).trim());
-        string = (selected ? '('+selected+')' : needsBase ? 'x' : '') + token;
-      } else if (/^[a-z]{2,}$/.test(token)) string=token+'('+selected+')';
-      if (field.value.length - (b-a) + string.length > field.maxLength) return message('Tối đa 140 ký tự.');
-      field.setRangeText(string,a,b,'end');
-      if (!selected && string.endsWith('()')) field.setSelectionRange(a+string.length-1,a+string.length-1);
-      if (matchMedia('(pointer: fine)').matches) field.focus({preventScroll:true});
-      draw();
+    btn.className=i<24?'science':'digit';
+    if (['DEL','AC'].includes(key)) btn.classList.add('clear');
+    if (key==='Tiếp') btn.classList.add('advance');
+    if (key==='SHIFT') btn.id='m-shift';
+    btn.onpointerdown=e=>e.preventDefault();
+    btn.onclick=()=>{
+      if(key==='SHIFT'){setShift(!shifted);return;}
+      const useAlt=shifted&&alt;
+      if(shifted)setShift(false);
+      press(useAlt?alt:key,useAlt?other:token);
     };
     $('keys').append(btn);
+    return btn;
+  });
+  function setShift(on){
+    shifted=on;
+    buttons.forEach((b,i)=>{
+      const [key,,alt]=keys[i];
+      b.textContent=(on&&alt)||key;
+      b.title=hints[b.textContent]||b.textContent;
+      b.classList.toggle('alternate',!!(on&&alt));
+    });
+    $('shift').setAttribute('aria-pressed',on);
+    $('key-hint').textContent=on?'SHIFT · Chọn chức năng màu vàng.':'Góc tính bằng radian. Bấm Tiếp để sang mẫu số hoặc ra khỏi căn.';
+  }
+  setShift(false);
+  function press(key,token){
+    let a=field.selectionStart,b=field.selectionEnd,offset=null;
+    const val=field.value,selected=val.slice(a,b);
+    let string=token;
+    function move(pos){
+      field.setSelectionRange(pos,pos);
+      preview();
+    }
+    if(key==='←') return move(selected?a:Math.max(0,a-1));
+    if(key==='→') return move(selected?b:Math.min(val.length,b+1));
+    if(key==='Tiếp'){
+      const rest=val.slice(b);
+      const jump=rest.search(/[,)]/);
+      if(jump===-1) return move(val.length);
+      return move(b+jump+(rest.startsWith(')/(',jump)?3:1));
+    }
+    if(key==='AC'){a=0;b=val.length;string='';}
+    else if(key==='DEL'){if(!selected)a=Math.max(0,a-1);string='';}
+    else if((key===')'||key===',')&&!selected&&val[a]===key)return move(a+1);
+    else if(key==='a/b'){
+      let top=selected;
+      if(!top && a && b===val.length){
+        try{expression(val);top=val;a=0;}catch{}
+      }
+      string='('+top+')/()';
+      offset=top?string.length-1:1;
+    } else if(token==='root'){
+      string='root(,'+selected+')';offset=5;
+    } else if(key==='1/x')string='(1/('+(selected||'x')+'))';
+    else if(['²','³','^'].includes(token)){
+      const needsBase=!a||/[+×÷*/−^(,;\-]$/.test(val.slice(0,a).trim());
+      string=(selected?'('+selected+')':needsBase?'x':'')+token;
+    } else if(/^[a-z]{2,}$/.test(token)){
+      string=(token==='ten'?'10^':token)+'('+selected+')';
+      if(!selected)offset=string.length-1;
+    }
+    if(val.length-(b-a)+string.length>field.maxLength)return message('Tối đa 140 ký tự.');
+    field.setRangeText(string,a,b,'end');
+    if(offset!==null)field.setSelectionRange(a+offset,a+offset);
+    if(matchMedia('(pointer: fine)').matches)field.focus({preventScroll:true});
+    draw();
   }
   const palette=colors.map(color=>({color,visible:true}));
   function faces() {
     $('faces').replaceChildren();
 
-    solids[$('solid').value].faces.forEach((face,i)=>{
-      const name=face.map(j=>$('solid').value==='pyramid' && j===4?'S':'ABCDEFGH'[j]).join('');
+    solids[$('solid').value].faces.forEach((_,i)=>{
       const l=document.createElement('label');
-      const check=document.createElement('input'), color=document.createElement('input');
+      const check=document.createElement('input');
       check.type='checkbox'; check.checked=palette[i].visible;
       check.oninput=()=>palette[i].visible=check.checked;
-      color.type='color'; color.value=palette[i].color;
-      color.setAttribute('aria-label','Màu mặt '+name);
-      color.oninput=()=>palette[i].color=color.value;
-      l.append(check,name,color); $('faces').append(l);
+      l.append(check,'Mặt '+(i+1)); $('faces').append(l);
     });
   }
   function draw() {
@@ -349,33 +450,119 @@ export function mathPanel({root, editor, insert, message}) {
     for(const key of ['graph','space']) $(key).hidden=kind!==key;
     $('rangebox').hidden=!['graph','xy'].includes(kind);
     $('value').textContent='±'+$('range').value;
-    for(const k of ['spin','tilt','hidden','names','height','diag','cut']) $(k).disabled=$('net').checked;
+    for(const k of ['spin','tilt','hidden','height','diag','cut']) $(k).disabled=$('net').checked;
     $('levelbox').hidden=!$('cut').checked || $('net').checked;
     canvas.width=1440; canvas.height=960; c.scale(2,2);
     $('insert').disabled=false;
-    $('hint').textContent=kind==='space'?($('net').checked?'Tắt khai triển để xoay hình.':'Kéo hình để xoay trước khi chèn.'):'Hình được chèn dưới dạng ảnh có thể di chuyển và đổi kích thước.';
+    $('hint').textContent=kind==='space'?($('net').checked?'Tắt khai triển để xoay hình.':'Kéo giữa hai chấm để nối. Kéo ở chỗ trống để xoay hình.'):'Hình được chèn dưới dạng ảnh có thể di chuyển và đổi kích thước.';
+    $('corners').hidden=kind!=='space'||$('net').checked;
+    if(kind==='graph')preview();
     try {
-      if(kind==='space') solid(c,$,palette);
+      if(kind==='space') renderSolid();
       else graph(c,kind,fields().map(input=>input.value.trim()),+$('range').value);
     } catch(e) { $('hint').textContent=e.message; $('insert').disabled=true; }
   }
-  $('solid').oninput=faces;
+  $('solid').oninput=()=>{drag=null;faces();showLines();};
+  $('kind').oninput=$('net').oninput=()=>{drag=null;};
   root.addEventListener('input',draw);
   $('insert').onclick=async()=>{
+    if(drag)return;
     $('insert').disabled=true;
     try { await insert(canvas); }
     catch(e) { message(e.message); $('insert').disabled=false; }
   };
-  canvas.onpointerdown=e=>{
-    if($('kind').value!=='space'||$('net').checked) return;
-    canvas.setPointerCapture(e.pointerId);
-    const x=e.clientX, y=e.clientY, a=+$('spin').value,b=+$('tilt').value;
-    canvas.onpointermove=ev=>{
-      $('spin').value=a+ev.clientX-x; $('tilt').value=b+ev.clientY-y;
-      draw();
-    };
+  const groups=Object.fromEntries(Object.keys(solids).map(k=>[k,{lines:[],undo:[]}]));
+  let targets=[],projected=[],drag=null;
+  const current=()=>groups[$('solid').value];
+  function saveLines(next){
+    const group=current();
+    group.undo.push(group.lines);
+    if(group.undo.length>40) group.undo.shift();
+    group.lines=next;
+    showLines();
+    draw();
+  }
+  function showLines(){
+    const {lines,undo}=current();
+    $('undo-line').disabled=!undo.length;
+    $('lines').replaceChildren();
+    for(const [index,line] of lines.entries()){
+      const button=document.createElement('button');
+      button.textContent='Đường '+(index+1)+' ×';
+      button.title='Xóa đường '+(index+1);
+      button.setAttribute('aria-label',button.title);
+      button.style.borderBottom='3px '+(line.dashed?'dashed ':'solid ')+joinColor;
+      button.onclick=()=>saveLines(lines.filter(l=>l!==line));
+      $('lines').append(button);
+    }
+  }
+  $('undo-line').onclick=()=>{
+    const group=current();
+    if(group.undo.length) group.lines=group.undo.pop();
+    showLines();draw();
   };
-  canvas.onlostpointercapture=()=>canvas.onpointermove=null;
+  function point(e){
+    const r=canvas.getBoundingClientRect();
+    return [(e.clientX-r.left)*720/r.width,(e.clientY-r.top)*480/r.height];
+  }
+  function nearest([x,y]){
+    let best=-1,dist=17*720/canvas.getBoundingClientRect().width;
+    projected.forEach(([u,v],i)=>{
+      const d=Math.hypot(u-x,v-y);
+      if(d<dist){best=i;dist=d;}
+    });
+    return best;
+  }
+  function renderSolid(){
+    const net=$('net').checked;
+    targets=solid(c,$,palette,current().lines)||[];
+    projected=targets.map(t=>t.xy);
+    $('link-options').hidden=net;
+    const dots=$('corners');
+    while(dots.childElementCount>projected.length)dots.lastChild.remove();
+    projected.forEach(([x,y],i)=>{
+      const dot=dots.children[i]||dots.appendChild(document.createElement('i'));
+      dot.dataset.kind=targets[i].kind;
+      dot.style.left=(x/7.2)+'%';
+      dot.style.top=(y/4.8)+'%';
+      dot.classList.toggle('hot',drag?.a===i||drag?.b===i);
+    });
+    if(drag?.a>=0 && projected[drag.a]){
+      stroke(c,[projected[drag.a],projected[drag.b]||drag.end],joinColor,$('line-dash').checked,3);
+    }
+  }
+  canvas.onpointerdown=e=>{
+    if(drag || e.button!==0 || $('kind').value!=='space' || $('net').checked)return;
+    const start=point(e);
+    drag={id:e.pointerId,a:nearest(start),b:-1,end:start,x:e.clientX,y:e.clientY,spin:+$('spin').value,tilt:+$('tilt').value};
+    canvas.setPointerCapture(e.pointerId);
+    draw();
+  };
+  canvas.onpointermove=e=>{
+    if(!drag || e.pointerId!==drag.id)return;
+    if(drag.a>=0){
+      drag.end=point(e);drag.b=nearest(drag.end);
+    }else{
+      $('spin').value=drag.spin+e.clientX-drag.x;
+      $('tilt').value=drag.tilt+e.clientY-drag.y;
+    }
+    draw();
+  };
+  canvas.onpointerup=e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const start=drag.a,end=nearest(point(e));
+    drag=null;
+    if(start<0||end<0||start===end){draw();return;}
+    const a=targets[start].point, b=targets[end].point;
+    const lines=current().lines.filter(l=>!sameSegment(l,a,b));
+    if(lines.length>=96){message('Mỗi khối có thể có tối đa 96 đường nối.');draw();return;}
+    lines.push({a,b,dashed:$('line-dash').checked});
+    saveLines(lines);
+  };
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+    if(drag?.id===e.pointerId){drag=null;draw();}
+  };
+  showLines();
   faces(); draw();
   return ()=>root.removeEventListener('input',draw);
 }

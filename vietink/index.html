@@ -9,13 +9,13 @@
   <meta name="apple-mobile-web-app-title" content="Ink Study">
   <meta name="description" content="Ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập trên Web, Windows và điện thoại.">
   <title>Ink Study</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=0.41.2">
-  <link rel="icon" href="./icons/favicon.ico?v=0.41.2">
-  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.41.2">
-  <link rel="stylesheet" href="./editor.css?v=0.41.2">
-  <script defer src="./install.js?v=0.41.2"></script>
-  <script type="module" src="./app.js?v=0.41.2"></script>
-  <link rel="stylesheet" href="./study.css?v=0.41.2">
+  <link rel="manifest" href="./manifest.webmanifest?v=0.43.0">
+  <link rel="icon" href="./icons/favicon.ico?v=0.43.0">
+  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.43.0">
+  <link rel="stylesheet" href="./editor.css?v=0.43.0">
+  <script defer src="./install.js?v=0.43.0"></script>
+  <script type="module" src="./app.js?v=0.43.0"></script>
+  <link rel="stylesheet" href="./study.css?v=0.43.0">
 </head>
 <body class="scrble">
   <nav class="ribbon" aria-label="Công cụ viết và vẽ">
@@ -134,6 +134,8 @@
   <footer class="statusbar" aria-label="Điều hướng trang và thu phóng">
     <div class="view-actions dock">
       <div class="dock-pill dock-left">
+        <button class="tool icon-only" id="dock-toggle" data-icon="prev" type="button" aria-expanded="true" aria-controls="dock-items" aria-label="Thu gọn thanh trang"></button>
+        <div id="dock-items">
         <button class="dock-note-badge" id="dock-note-btn" type="button" title="Đổi tên / Tùy chọn ghi chú">
           <span class="save-dot" id="save-status" role="status" title="Đã lưu trên thiết bị" data-state="saved"></span>
           <span class="dock-identity"><span class="dock-note-title" id="dock-note-title">Ghi chú mới</span><span id="dock-save-label"></span></span>
@@ -145,6 +147,7 @@
         </div>
         <button class="tool icon-only" id="page-add" data-icon="page" title="Thêm trang mới" aria-label="Thêm trang"></button>
         <button class="tool dock-is-btn" id="dock-save-is" type="button" data-icon="save" title="Lưu .is (Ctrl+S)" aria-label="Lưu .is"><span>Lưu .is</span></button>
+        </div>
       </div>
 
       <div class="dock-pill dock-right">
@@ -160,6 +163,13 @@
     </div>
   </footer>
 
+    <div id="join-bar" role="group" aria-label="Hình Không Gian" hidden>
+      <strong>Hình Không Gian</strong>
+      <label class="point-mid"><input type="checkbox" id="join-mid" checked> Trung điểm</label>
+      <label class="point-cross"><input type="checkbox" id="join-cross" checked> Giao điểm</label>
+    <select id="join-style" aria-label="Kiểu đường nối"><option value="solid">Nét liền</option><option value="dashed">Nét đứt</option><option value="remove">Xóa đường</option></select>
+    <button type="button" id="join-done">Xong</button>
+  </div>
   <div id="save-warning" class="save-warning" role="alert" hidden>
     <span id="save-warning-message"></span>
     <button id="save-rescue" type="button">Tải bản sao</button>
@@ -329,6 +339,7 @@
         <button type="button" data-group="flat" aria-pressed="false">Hình phẳng</button>
         <button type="button" data-group="solid" aria-pressed="false">Không gian</button>
       </div>
+    <button type="button" class="study-link" id="join-tool" data-mode="join" hidden>Hình Không Gian</button>
       <div class="shape-grid" role="group" aria-label="Kiểu hình học">
       <button class="shape-cell" data-shape="line" data-stroke="solid" title="Đường thẳng" aria-label="Đường thẳng"><svg viewBox="0 0 24 24"><path d="M4 18 20 6"/></svg></button>
       <button class="shape-cell" data-shape="line" data-stroke="dashed" title="Đường thẳng nét đứt" aria-label="Đường thẳng nét đứt"><svg viewBox="0 0 24 24"><path stroke-dasharray="3.2 2.4" d="M4 18 20 6"/></svg></button>
@@ -361,12 +372,8 @@
         </svg>
         <span class="fill-bucket-label">Không tô</span>
       </button>
-      <button type="button" id="choose-fill">Chọn màu</button>
-      <input type="color" id="shape-fill-color" value="#c7d7ea" title="Chọn màu tô" aria-label="Chọn màu tô">
     </div>
     <p class="shape-hint" hidden>Cạnh thấy dùng nét liền, cạnh khuất dùng nét đứt.</p>
-    <label class="shape-setting"><input type="checkbox" id="shape-snap"> Bắt đỉnh, trung điểm và giao điểm</label>
-    <label class="shape-setting"><input type="checkbox" id="shape-labels"> Tự đặt tên đỉnh</label>
   </section>
 
   <section class="panel paper-panel" id="paper-panel" aria-label="Giấy và màu nền" hidden>

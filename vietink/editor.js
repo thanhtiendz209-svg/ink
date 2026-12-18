@@ -1,4 +1,4 @@
-import { snapPoint, vertexLabels } from './sheets.js?v=0.41.2';
+import { constructionPoints, sameSegment } from './sheets.js?v=0.43.0';
 import {
   idbGetLibrary,
   idbSetLibrary,
@@ -7,7 +7,7 @@ import {
   idbDeletePdf,
   arrayBufferToBase64,
   base64ToArrayBuffer,
-} from './storage.js?v=0.41.2';
+} from './storage.js?v=0.43.0';
 
 const trashLifetime = 7 * 24 * 60 * 60 * 1000;
 const trashDeadline = item => Number(item.deletedAt) + trashLifetime;
@@ -26,7 +26,7 @@ const shapeKinds = new Set([
 const spatialTypes = new Set(['cube', 'cylinder', 'sphere', 'tetrahedron', 'pyramid', 'cone', 'prism']);
 
 const brushKinds = new Set(['pen', 'fountain', 'pencil', 'marker']);
-const tools = new Set([...brushKinds, ...shapeKinds, 'eraser', 'select', 'text', 'laser', 'pan', 'bg', 'bg-stretch']);
+const tools = new Set([...brushKinds, ...shapeKinds, 'join', 'eraser', 'select', 'text', 'laser', 'pan', 'bg', 'bg-stretch']);
 const pointEpsilon = 1e-8;
 export const eraserSizes = Object.freeze({ min: 6, max: 72, initial: 24 });
 
@@ -165,6 +165,14 @@ function sanitizeMarks(rawMarks) {
     if (typeof mark.strokeStyle === 'string') normalized.strokeStyle = mark.strokeStyle;
     if (typeof mark.fill === 'string') normalized.fill = mark.fill;
     if (Number.isFinite(mark.rot) && mark.rot !== 0) normalized.rot = mark.rot;
+    if (Array.isArray(mark.links) && spatialTypes.has(mark.type)) {
+      const size = spatialGeometrySpec(normalized).vertices?.length || 0;
+      const valid = ref => Number.isInteger(ref) ? ref>=0 && ref<size :
+        Array.isArray(ref) && ref.length===3 && ref.every(n=>Number.isFinite(n) && n>=0 && n<=1);
+      normalized.links = mark.links.slice(0,MAX_LINKS).filter(l => size && l && valid(l.a) && valid(l.b) &&
+        JSON.stringify(l.a)!==JSON.stringify(l.b) && /^#[0-9a-f]{6}$/i.test(l.color)
+      ).map(({a,b,color,dashed})=>({a,b,color,dashed:!!dashed}));
+    }
     return [normalized];
   });
 }
@@ -406,6 +414,7 @@ function arrowHead(from, to, size = 14) {
   ];
 }
 
+const MAX_LINKS = 96;
 function spatialGeometrySpec(mark) {
   const start = mark.pts[0];
   const end = mark.pts.at(-1);
@@ -433,6 +442,7 @@ function spatialGeometrySpec(mark) {
     const b3 = { x: right, y: bottom - dy };
     const b4 = { x: left + dx, y: bottom - dy };
     return {
+      vertices: [f1,f2,f3,f4,b1,b2,b3,b4],
       silhouette: [f1, b1, b2, b3, f3, f4, f1],
       solidPolylines: [
         [f1, f2, f3, f4, f1],
@@ -453,6 +463,7 @@ function spatialGeometrySpec(mark) {
     const b = { x: right, y: bottom - h * 0.24 };
     const a = { x: left + w * 0.28, y: bottom - h * 0.24 };
     return {
+      vertices: [a,b,c,d,apex],
       silhouette: [apex, b, c, d, apex],
       solidPolylines: [
         [d, c, b, apex, d],
@@ -472,6 +483,7 @@ function spatialGeometrySpec(mark) {
     const c = { x: right, y: bottom - h * 0.16 };
     return {
       silhouette: [apex, c, b, a, apex],
+      vertices: [a,b,c,apex],
       solidPolylines: [
         [apex, a, b, c, apex],
         [apex, b],
@@ -490,6 +502,7 @@ function spatialGeometrySpec(mark) {
     const b2 = { x: left + w * 0.42, y: bottom };
     const c2 = { x: right, y: bottom - h * 0.18 };
     return {
+      vertices: [a1,b1,c1,a2,b2,c2],
       silhouette: [a1, c1, c2, b2, a2, a1],
       solidPolylines: [
         [a1, b1, c1, a1],
@@ -1114,7 +1127,7 @@ function makeSweep(start, end) {
   return { start, end, span, axis, normal: { x: -axis.y, y: axis.x } };
 }
 
-export function createEditor(canvas, { initial, onChange = () => { }, onEditText = () => { }, onPalmAutoEnabled = () => { }, onHoldSnap = () => { } } = {}) {
+export function createEditor(canvas, { initial, onChange = () => { }, onEditText = () => { }, onPalmAutoEnabled = () => { }, onHoldSnap = () => { }, onMessage = () => { } } = {}) {
   const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
   const stage = canvas.parentElement;
   const liveCanvas = stage?.querySelector('#live-canvas') || null;
@@ -2103,7 +2116,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       context.stroke();
     } else if (isShape) {
       if (spatialTypes.has(mark.type)) {
-        const { silhouette, solidPolylines, dashedPolylines } = spatialGeometrySpec(mark);
+        const { vertices, silhouette, solidPolylines, dashedPolylines } = spatialGeometrySpec(mark);
         if (mark.fill && silhouette.length >= 3) {
           context.beginPath();
           tracePolyline(context, silhouette);
@@ -2134,6 +2147,10 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
           for (const poly of solidPolylines) tracePolyline(context, poly);
           context.stroke();
           context.restore();
+        }
+        if (mark.links?.length) {
+          const resolve=linkResolver(mark,vertices);
+          for (const line of mark.links) drawJoin(context,resolve(line.a),resolve(line.b),line,mark);
         }
       } else {
         const outline = pointsForShape(mark);
@@ -2496,6 +2513,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       overlayCtx.translate(camera.x, camera.y);
       overlayCtx.scale(camera.z, camera.z);
 
+      if (tool === 'join') drawJoinHandles(overlayCtx, view);
       if (gesture?.kind === 'draw' || lasers.length) {
         overlayCtx.save();
         overlayCtx.beginPath();
@@ -2758,6 +2776,12 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       return;
     }
     if (!gesture || gesture.pointer !== event.pointerId) return;
+    if (gesture.kind === 'join') {
+      gesture.end = model(point);
+      if (gesture.remove == null) gesture.b = nearestCorner(gesture.points, gesture.end);
+      requestDraw();
+      return;
+    }
     if (gesture.kind === 'pan') {
       const delta = subtract(point, gesture.start);
       setCamera({ ...gesture.camera, x: gesture.camera.x + delta.x, y: gesture.camera.y + delta.y }, false, true);
@@ -2849,9 +2873,9 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       } else {
         const mark = gesture.kind === 'laser' ? activeLaser : gesture.mark;
         if (gesture.lineRatios) {
-          straightenInk(gesture, magnet(world));
+          straightenInk(gesture, world);
         } else if (shapeKinds.has(mark.type)) {
-          if (!gesture.snapped) mark.pts[1] = magnet(world);
+          if (!gesture.snapped) mark.pts[1] = world;
         } else {
           const prev = mark.pts.at(-1);
           const dist = length(subtract(world, prev));
@@ -2987,7 +3011,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
           return distance;
         });
         gesture.lineRatios = offsets.map(offset => offset / distance);
-        straightenInk(gesture, magnet(anchor));
+        straightenInk(gesture, anchor);
       } else {
         m.type = rec.type;
         m.pts = rec.pts;
@@ -3189,6 +3213,10 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       gesture = { ...base, kind: 'pan', start: point, camera: { ...camera } };
       return;
     }
+    if (tool === 'join' && !invertedPen) {
+      startJoin(base, model(point));
+      return;
+    }
     if ((tool === 'bg' || tool === 'bg-stretch') && !page().bg) {
       pointerGroup.delete(event.pointerId);
       return;
@@ -3274,7 +3302,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       }
     }
 
-    const start = shapeKinds.has(tool) && !event.shiftKey ? magnet(model(point)) : model(point);
+    const start = model(point);
     if (start.x < 0 || start.x > paperWidth || start.y < 0) return;
     if (tool === 'text') {
       selection = new Set();
@@ -3359,6 +3387,11 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     const finished = gesture;
     finished.predictedPts = [];
     gesture = null;
+    if (finished.kind === 'join') {
+      if (!canceled) finishJoin(finished);
+      requestDraw();
+      return;
+    }
     if (finished.kind === 'pan') {
       if (sceneReflowTimer) {
         clearTimeout(sceneReflowTimer);
@@ -3447,7 +3480,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
         const complete = { ...mark, pts, smooth: true };
         commit(withPage(p => ({
           ...p,
-          marks: [...p.marks, complete, ...(shape && drawing.labels ? vertexLabels(paths(complete), complete.color) : [])],
+          marks: [...p.marks, complete],
           height: Math.max(p.height, markGeometry(complete).bounds.bottom + 280),
         })));
         return;
@@ -4573,20 +4606,145 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     return entry;
   }
 
-  const drawing = {snap: false, labels: false};
-  function paths(mark) {
-    if (!shapeKinds.has(mark.type) || ['circle','ellipse','cone','sphere','cylinder'].includes(mark.type)) return [];
-    if (!spatialTypes.has(mark.type)) return [markGeometry(mark).points];
-    const spec = spatialGeometrySpec(mark);
-    const center = shapeCenter(mark);
-    return [...spec.solidPolylines, ...spec.dashedPolylines].map(line =>
-      line.map(pt => rotatePoint(pt, center, mark.rot || 0)));
+  const drawing = {join:{color:'#e24436',dashed:false,remove:false,midpoints:true,intersections:true}};
+
+  // Vertex numbers keep old .is files readable. Other endpoints use fractions
+  // of the local bounding box, independent of zoom, position and rotation.
+  function linkResolver(mark,vertices) {
+    const {left,right,top,bottom}=rectangle(mark.pts[0],mark.pts.at(-1));
+    return ref => Array.isArray(ref)
+      ? {x:left+ref[0]*(right-left),y:top+ref[1]*(bottom-top)}
+      : vertices[ref];
   }
-  function magnet(pt) {
-    return drawing.snap ? snapPoint(pt, page().marks, paths, 10 / camera.z) : pt;
+  const joinCache=new WeakMap();
+  function corners(mark) {
+    const {midpoints,intersections}=drawing.join;
+    const cached=joinCache.get(mark);
+    if(cached && cached.midpoints===midpoints && cached.intersections===intersections) return cached.points;
+    const {vertices,solidPolylines,dashedPolylines}=spatialGeometrySpec(mark);
+    if(!vertices) return [];
+    const {left,right,top,bottom}=rectangle(mark.pts[0],mark.pts.at(-1));
+    if(right===left || bottom===top) return [];
+    // Lift each plane of the drawing to its own depth so that projected
+    // crossings of skew edges do not become construction points.
+    const depths={
+      cube:[0,0,0,0,1,1,1,1], prism:[0,0,0,1,1,1],
+      pyramid:[0,0,0,0,1], tetrahedron:[0,0,0,1]
+    };
+    const v=vertices.map((p,i)=>[(p.x-left)/(right-left),(p.y-top)/(bottom-top),depths[mark.type][i]]);
+    const edges=[];
+    for(const path of [...solidPolylines,...dashedPolylines]) {
+      for(let i=1;i<path.length;i++) edges.push({a:vertices.indexOf(path[i-1]),b:vertices.indexOf(path[i])});
+    }
+    const resolve=linkResolver(mark,vertices), center=shapeCenter(mark);
+    const points=constructionPoints(v,edges,mark.links || [],drawing.join).map(({kind,ref})=>{
+      if(Array.isArray(ref)) ref=ref.map(n=>clamp(n,0,1));
+      return {...rotatePoint(resolve(ref),center,mark.rot),kind,ref};
+    });
+    joinCache.set(mark,{midpoints,intersections,points});
+    return points;
+  }
+  function nearestCorner(points,pt) {
+    let best=-1, radius=17/camera.z;
+    points.forEach((p,i)=>{
+      const d=length(subtract(pt,p));
+      if(d<radius) {radius=d; best=i;}
+    });
+    return best;
+  }
+  function drawJoin(ctx,from,to,style,mark) {
+    const w=clamp(mark.w,1.5,5);
+    ctx.save();
+    ctx.strokeStyle=style.color;
+    ctx.lineWidth=w;
+    ctx.lineCap='round';
+    ctx.setLineDash(style.dashed?[w*3,w*2]:[]);
+    ctx.beginPath();
+    ctx.moveTo(from.x,from.y);
+    ctx.lineTo(to.x,to.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawJoinHandles(ctx,view) {
+    const drag=gesture?.kind==='join'?gesture:null;
+    if(drawing.join.remove) return;
+    ctx.save();
+    for(const mark of page().marks) {
+      if(!spatialTypes.has(mark.type) || (drag && drag.mark!==mark) ||
+          !overlaps(markGeometry(mark).bounds,view)) continue;
+      const points=drag?.points || corners(mark);
+      if(drag) drawJoin(ctx,points[drag.a],points[drag.b] || drag.end,drawing.join,mark);
+      points.forEach((pt,i)=>{
+        const hot=drag && (i===drag.a || i===drag.b);
+        ctx.beginPath();
+        ctx.arc(pt.x,pt.y,(hot?7:pt.kind==='vertex'?5:4)/camera.z,0,Math.PI*2);
+        ctx.fillStyle=hot?drawing.join.color:'#fff';
+        ctx.strokeStyle=hot?'#fff':pt.kind==='mid'?'#008465':pt.kind==='cross'?'#cb5400':'#0875bd';
+        ctx.lineWidth=2/camera.z;
+        ctx.fill();ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
+  function startJoin(base,pt) {
+    const marks=page().marks;
+    let best=Infinity;
+    for(let i=marks.length-1;i>=0;i--) {
+      const mark=marks[i];
+      if(!spatialTypes.has(mark.type) || !contains(inflate(markGeometry(mark).bounds,18/camera.z),pt)) continue;
+      if(drawing.join.remove) {
+        if(!mark.links?.length) continue;
+        const resolve=linkResolver(mark,spatialGeometrySpec(mark).vertices);
+        const world=ref=>rotatePoint(resolve(ref),shapeCenter(mark),mark.rot);
+        mark.links.forEach(({a,b},index)=>{
+          const d=distanceToSegment(pt,world(a),world(b));
+          if(d<best && d<12/camera.z) {
+            best=d;
+            gesture={...base,kind:'join',mark,remove:index,origin:pt,end:pt};
+          }
+        });
+      } else {
+        const points=corners(mark);
+        const a=nearestCorner(points,pt);
+        if(a<0) continue;
+        const d=length(subtract(points[a],pt));
+        if(d<best) {
+          best=d;
+          gesture={...base,kind:'join',mark,points,a,b:a,end:pt};
+        }
+      }
+    }
+    requestDraw();
+  }
+  function finishJoin({mark,points,a,b,remove,origin,end}) {
+    if(!page().marks.includes(mark)) return;
+    const links=[...(mark.links || [])];
+    if(remove!=null) {
+      if(length(subtract(origin,end))>12/camera.z) return;
+      links.splice(remove,1);
+    } else {
+      if(b<0 || a===b) return;
+      if(a>b) [a,b]=[b,a];
+      a=points[a].ref;
+      b=points[b].ref;
+      const {color,dashed}=drawing.join;
+      const index=links.findIndex(l=>sameSegment(l,a,b));
+      if(index<0 && links.length>=MAX_LINKS) return onMessage('Mỗi khối có thể có tối đa '+MAX_LINKS+' đường nối.');
+      if(index<0) links.push({a,b,color,dashed});
+      else {
+        if(links[index].color===color && links[index].dashed===dashed) return;
+        links[index]={a,b,color,dashed};
+      }
+    }
+    commit(withPage(p=>({...p,marks:p.marks.map(m=>m===mark?{...m,links}:m)})));
   }
   return {
     drawing,
+    setJoinStyle(style) {
+      cancelInteraction();
+      Object.assign(drawing.join,style);
+      requestDraw();
+    },
     catalog() {
       return { ...library, activeNoteId: noteId,
         notes: library.notes.map(n => n.id === noteId ? { ...n, ...note } : n) };
