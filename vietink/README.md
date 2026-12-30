@@ -1,17 +1,19 @@
-# Ink Study · Bản web 0.43.0
+# Ink Study · Bản web 0.45.1
 
 Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng dụng web (PWA). Sổ và ghi chú được lưu trong trình duyệt trên thiết bị đang dùng. Đưa mã lên GitHub chỉ cập nhật ứng dụng. Muốn chuyển bài giữa các máy, hãy xuất tệp ghi chú hoặc bản sao lưu.
 
 ## Bắt đầu học
 
-- Từ **Thư viện học tập**, chọn sổ rồi chạm thẻ ghi chú. Chọn **Tiếp tục học** để trở lại bài đang mở. Bấm biểu tượng sổ trên thanh công cụ để về thư viện.
+- Từ **Thư viện học tập**, chọn sổ rồi chạm thẻ ghi chú. Chọn **Tiếp tục học** để trở lại bài đang mở. Bấm **☰** bên trái trên thanh công cụ để về thư viện.
 - Dùng **⋯** trên sổ hoặc ghi chú để đổi tên hay xóa. Khi xóa sổ, các ghi chú trong sổ được chuyển vào **Thùng rác**. Có thể khôi phục từng ghi chú. Khi xóa sổ cuối cùng, ứng dụng tạo một sổ trống thay thế.
 - Thùng rác nằm ở màn hình danh sách sổ. Mỗi ghi chú hiện thời điểm hết hạn sau 7 ngày. Nếu ứng dụng đang đóng, ghi chú quá hạn được dọn khi mở lại. Có thể xóa vĩnh viễn từng mục hoặc dọn sạch sau khi xác nhận.
 - Gõ từ khóa có dấu hoặc không dấu để tìm tên sổ, tiêu đề, thẻ hoặc văn bản đã gõ. Chọn **⋯ → Phân loại** để gán môn và chương rồi dùng **Bộ lọc** trong sổ.
 
 ## Thanh trang và công cụ Toán
 
-- Bấm mũi tên ở bên trái tên ghi chú để thu gọn hoặc mở lại thanh trang. Ứng dụng nhớ lựa chọn trên trình duyệt này. Thanh thu phóng vẫn giữ nguyên.
+- Bấm biểu tượng hai tờ giấy ở góc trên bên trái để hiện hoặc ẩn thanh chuyển trang và thu phóng. Bấm số trang bên cạnh để mở mục lục. Thanh trang mặc định bật. Trình duyệt ghi nhớ khi bạn tắt hoặc bật lại.
+- Bấm hình đĩa mềm để lưu tệp **.is**. Nút **⋯** ở góc trên bên phải mở tùy chọn tài liệu. **+ → Thêm trang mới** tạo trang ngay cả khi đang ẩn thanh trang.
+- Trên điện thoại, thanh công cụ chỉ chiếm một hàng. Mở **+** để lưu tệp .is, xem mục lục hoặc dùng các công cụ không đủ chỗ trên thanh.
 - Trong **Toán → Đồ thị hàm số**, dùng **a/b** để nhập phân số. Nhập tử rồi bấm **Tiếp** để sang mẫu. Với **ⁿ√**, nhập bậc căn rồi bấm **Tiếp** để nhập biểu thức dưới căn. **SHIFT** đổi các phím có chức năng phụ cho một lần bấm. Phím **DEL** xóa bên trái con trỏ.
 - Trên giấy, vẽ hình hộp, hình chóp, tứ diện hoặc lăng trụ. Mở **Hình → Không gian → Hình Không Gian** và kéo giữa hai chấm của cùng một khối. Chọn **Xóa đường** rồi chạm vào đường nối để xóa. Bấm **Xong** để quay lại bút viết.
 - Trong **Toán → Hình không gian 3D**, kéo giữa các chấm để nối, kéo ở chỗ trống để xoay. Chọn đường có dấu × để xóa hoặc dùng **Hoàn tác nối**. Hãy chỉnh trước khi chèn vì hình 3D được chèn dưới dạng ảnh.
@@ -19,20 +21,23 @@ Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng d�
 
 ## Viết, vẽ và chèn tài liệu
 
-- Mở **+ → Tùy chỉnh thanh công cụ** để đổi 4 màu nhanh và chọn các nút muốn hiện. Bấm **Áp dụng** để ghi nhớ trên trình duyệt. Bấm **Mặc định → Áp dụng** để đặt lại. Các công cụ không đủ chỗ nằm trong **+**.
-- Nhấp chuột phải vào một màu nhanh hoặc chọn **Chỉnh bút → Đổi màu**. Chạm màu để dùng ngay.
+- Chạm một trong bảy chấm màu để viết. Nút đang chọn hiện hình ngòi bút. Chạm lại hoặc nhấp chuột phải lên chấm màu để chỉnh. Mỗi bút nhớ riêng màu mực, kiểu ngòi, độ dày và nét đứt. Nút thứ năm là bút dạ quang.
+- Nhấn **1–4**, **6** hoặc **7** để chuyển bút, **H** hoặc **5** để tô sáng, **B** để trở về bút viết vừa dùng. Phím **[** và **]** giảm hoặc tăng độ dày 0,5 px. Khi đang viết, giữ chuột phải và kéo trên giấy để gôm tạm thời.
+- Mở **+ → Tùy chỉnh thanh công cụ** để đổi các màu và ghim công cụ. Bấm **Áp dụng** để ghi nhớ trên trình duyệt. Các công cụ không đủ chỗ nằm trong **+**. Để khôi phục riêng một bút, mở bảng chỉnh của bút đó rồi chọn **Đặt lại bút**.
 - Vẽ một nét gần thẳng rồi giữ yên đầu bút 1,5 giây để nắn thẳng. Có thể kéo chỉnh đầu nét trước khi nhấc bút. Nét vẫn dùng loại bút, màu và độ dày đang viết.
 
-- Nút **+** trên thanh công cụ cho phép chèn ảnh và PDF. Trên điện thoại, đây cũng là nơi mở công cụ chữ và Toán. Trong **Hình**, chọn đường nét, hình phẳng hoặc hình không gian. Bật xô tô để dùng màu của bút hiện tại.
+- Nút **+** trên thanh công cụ cho phép chèn ảnh và PDF. Đây cũng là nơi mở Chữ, Toán, Kiểu giấy và thu gọn thanh công cụ. Trong **Hình**, chọn đường nét, hình phẳng hoặc hình không gian. Bật xô tô để dùng màu của bút hiện tại.
 - Trong **Toán → Đồ thị hàm số**, nhập biểu thức sau y = hoặc dùng bàn phím ký hiệu. Bấm **+ Thêm hàm** để so sánh tối đa ba hàm. Dùng dấu chấm thập phân và radian. **AC** xóa nội dung ô đang chọn. **Đặt lại** đưa đồ thị và phạm vi trục về mặc định.
 - Với hình 3D, kéo hình để xoay. Mở từng nhóm để chỉnh mặt cắt, khai triển, độ đậm của các mặt hoặc góc xoay. Hình chèn vào bài là ảnh có thể di chuyển và đổi kích thước.
 - Chọn tất cả hoặc một số trang PDF, chẳng hạn `1-5, 8, 10-12`. Sau khi chèn có thể viết ngay. Hai mũi tên chuyển từng trang. Chạm số trang để mở mục lục và xem số trang trong bản gốc.
-- Để thêm chỗ viết, chọn **☰ → Chỉnh nền PDF → Chèn / Xóa khoảng**, kéo xuống rồi bấm **Xong**. Các trang trong một lần chèn nằm trên cùng nền liên tục. Gỡ nền áp dụng cho cả nhóm.
+- Để thêm chỗ viết, chọn **⋯ → Chỉnh nền PDF → Chèn / Xóa khoảng**, kéo xuống rồi bấm **Xong**. Các trang trong một lần chèn nằm trên cùng nền liên tục. Gỡ nền áp dụng cho cả nhóm.
 
 ## Lưu, xuất và khôi phục
 
-- Trong **☰ → Xuất và chia sẻ**, chọn **Lưu .is** để giữ một bài dạng `.is`. **Chia sẻ ghi chú** tạo tệp `.is` có nền là ảnh các trang đã chọn, giữ nét viết chỉnh sửa được. Có thể xuất PDF, PNG hoặc in.
-- Dùng **☰ → Sao lưu và khôi phục** để tải toàn bộ thư viện dạng JSON. Bản sao có thể chứa cả thùng rác và các trang PDF gốc không chọn chèn. Giữ tệp này ở nơi riêng tư.
+- **Xuất PDF khổ A4** mặc định bật với ghi chú viết thường và tắt khi ghi chú có trang PDF đã chèn. Bạn có thể đổi tùy chọn này trước khi xuất.
+
+- Trong **⋯ → Xuất và chia sẻ**, chọn **Lưu .is** để giữ một bài dạng `.is`. **Chia sẻ ghi chú** tạo tệp `.is` có nền là ảnh các trang đã chọn, giữ nét viết chỉnh sửa được. Có thể xuất PDF, PNG hoặc in.
+- Dùng **⋯ → Sao lưu và khôi phục** để tải toàn bộ thư viện dạng JSON. Bản sao có thể chứa cả thùng rác và các trang PDF gốc không chọn chèn. Giữ tệp này ở nơi riêng tư.
 - Khôi phục mặc định thêm sổ vào thư viện hiện có, có thể tạo bản trùng. Nếu chọn thay thế, ứng dụng yêu cầu xác nhận và tải bản sao hiện tại trước.
 - Nếu tab khác vừa lưu, bấm **Tải bản sao** trong cảnh báo trước khi mở lại để tránh mất phần đang sửa.
 

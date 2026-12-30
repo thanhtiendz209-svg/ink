@@ -6,6 +6,7 @@
 
   const isStandalone = () =>
     window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches ||
     window.navigator.standalone === true;
 
   function syncInstallButtons() {

@@ -85,6 +85,7 @@
 
 /* The launch screen lists notebooks first. */
 #study.st-home {
+  padding-top:var(--window-top);
   inset:0; width:100vw; height:100dvh; margin:0;
   border-radius:0; box-shadow:none; background:#f5f8fc;
 }

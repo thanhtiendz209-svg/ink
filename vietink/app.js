@@ -1,14 +1,14 @@
-import { setupToolbar } from './toolbar.js?v=0.43.0';
-import { setupStudy } from './study.js?v=0.43.0';
-import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.43.0';
+import { setupToolbar } from './toolbar.js?v=0.45.1';
+import { setupStudy } from './study.js?v=0.45.1';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.1';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
   fullscreen: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
   exit: '<path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
-  undo: '<path d="M8 5 4 9l4 4m-4-4h10a5 5 0 0 1 0 10h-1"/>',
-  redo: '<path d="m16 5 4 4-4 4m4-4H10a5 5 0 0 0 0 10h1"/>',
+  undo: '<path d="m9 3-6 6 6 6M3 9h11a6 6 0 1 1 0 12h-1"/>',
+  redo: '<path d="m15 3 6 6-6 6m6-6H10a6 6 0 1 0 0 12h1"/>',
   pen: '<path d="m5 19 3-1 10-10-3-3L5 15l-1 5 1-1Zm9-13 3 3m-3-4 2-2 4 4-2 2M8 18l-3-3"/>',
   fountain: '<path d="m4 20 7.5-2 7-7-5.5-5.5-7 7L4 20Zm9-14.5 2.5-2.5L21 8.5 18.5 11M4 20l5.6-5.6"/><circle cx="11" cy="13" r="1.45"/>',
   pencil: '<path d="m4 20 1-5L16 4l4 4L9 19l-5 1Zm10-14 4 4M5 15l4 4m-2-2L16 8"/>',
@@ -21,7 +21,7 @@ const icons = {
   check: '<path d="m5 12 4 4L19 6"/>',
   paper: '<path d="M6 3h9l4 4v14H6zM9 10h7m-7 4h7m-7 4h7"/>',
   minus: '<path d="M5 12h14"/>',
-  plus: '<path d="M5 12h14m-7-7v14"/>',
+  plus: '<path d="M3 12h18M12 3v18"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   line: '<path d="M4 18 20 6"/>',
@@ -45,7 +45,9 @@ const icons = {
   prism: '<path d="M4 7l6.5 3L20 6 4 7zM4 7v11l6.5 3V10M10.5 21 20 17V6"/>',
   trash: '<path d="M4 7h16m-10 4v6m4-6v6M7 7l1 13h8l1-13M9 7V4h6v3"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
-  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  pages: '<rect x="7" y="6" width="13" height="16" rx="1"/><path d="M7 18H3V4h12v2M6 4V2h7v2"/>',
+  ellipsis: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   gap: '<path d="M5 12h14" stroke-width="2"/><path d="m9 7 3-3 3 3M9 17l3 3 3-3"/>',
   notebook: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5zM12 3h5.5A2.5 2.5 0 0 1 20 5.5v13a2.5 2.5 0 0 1-2.5 2.5H12"/>',
   move: '<path d="M12 3v18M3 12h18m-3-3 3 3-3 3M9 6l3-3 3 3m0 12-3 3-3-3"/>',
@@ -55,7 +57,7 @@ const icons = {
   prev: '<path d="m14 6-6 6 6 6"/>',
   next: '<path d="m10 6 6 6-6 6"/>',
   pdf: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9 13h6m-6 4h4"/>',
-  save: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+  save: '<path d="M4 3h12l5 5v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM7 3v6h9V3M7 21v-7h10v7m-8-4h6"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   print: '<path d="M6 9V4h12v5M6 17H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="6"/>',
   text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
@@ -93,7 +95,7 @@ const colors = [
 ];
 
 const paperBgPresets = [
-  ['#fdfdff', 'Trắng tinh'],
+  ['#ffffff', 'Trắng tinh'],
   ['#fbf6e9', 'Kem dịu mắt'],
   ['#fef9dc', 'Giấy vàng'],
   ['#f1f5f9', 'Xám nhẹ'],
@@ -104,7 +106,7 @@ const paperBgPresets = [
 ];
 
 const paperLinePresets = [
-  ['#dce5ef', 'Mặc định'],
+  ['#82b7ef', 'Xanh vở'], ['#dce5ef', 'Xanh nhạt'],
   ['#b7c9dc', 'Xanh dịu'],
   ['#94a3b8', 'Xám rõ'],
   ['#d8cbb8', 'Nâu nhạt'],
@@ -133,6 +135,55 @@ let state;
 const canvas = $('paper-canvas');
 const eraserCursor = $('eraser-cursor');
 
+// Each button owns its nib and ink, even when two buttons use the same color.
+const penDefaults = [
+  { type:'pen', color:'#000000', width:3 },
+  { type:'pen', color:'#0861ef', width:3 },
+  { type:'fountain', color:'#f90812', width:3 },
+  { type:'pen', color:'#369933', width:3 },
+  { type:'marker', color:'#ffff00', width:6 },
+  { type:'pen', color:'#00cbd2', width:3 },
+  { type:'pen', color:'#9b3cab', width:3 }
+].map(p=>({...p,dashed:false}));
+const markerSlot = penDefaults.findIndex(p=>p.type==='marker');
+const penSlots = penDefaults.map(p=>({...p}));
+const validColor = s => typeof s==='string' && /^#[0-9a-f]{6}$/i.test(s);
+let slot = 2, lastPen = 2;
+const brushNow = () => penSlots[slot];
+function restorePens(prefs) {
+  if (Array.isArray(prefs?.pens) && [5,penSlots.length].includes(prefs.pens.length)) {
+    // Preserve edited pens in their original slots when upgrading from the five-pen layout.
+    const oldDefaults = [['#1e3a8a',3],['#e43840',2.5],['#16191f',2],['#088463',4]];
+    prefs.pens.forEach((p,i)=>{
+      if (!p || !validColor(p.color) || !Number.isFinite(p.width)) return;
+      if (prefs.pens.length===5 && p.type==='pen' && !p.dashed &&
+          oldDefaults[i]?.[0]===p.color && oldDefaults[i][1]===p.width) return;
+      const type=i===markerSlot?'marker':['pen','fountain','pencil'].includes(p.type)?p.type:'pen';
+      penSlots[i]={type,color:p.color.toLowerCase(),width:Math.min(20,Math.max(1,p.width)),dashed:!!p.dashed};
+    });
+    if (Number.isInteger(prefs.lastPen) && prefs.lastPen>=0 &&
+        prefs.lastPen<prefs.pens.length && prefs.lastPen!==markerSlot) lastPen=prefs.lastPen;
+    slot=prefs.slot===markerSlot?markerSlot:lastPen;
+  } else if (prefs?.brushes || localStorage.getItem('ink-study-toolbar-v1')) {
+    // Migrate 0.43 colors without overwriting the user's chosen shortcuts.
+    let palette;
+    try { palette=JSON.parse(localStorage.getItem('ink-study-toolbar-v1'))?.palette; } catch {}
+    const custom=Array.isArray(palette) && palette.length===4 && palette.every(validColor);
+    if (custom) palette.forEach((color,i)=>penSlots[i].color=color.toLowerCase());
+    const previous=nib==='marker'?'pen':nib;
+    const same=penSlots.slice(0,markerSlot).findIndex(p=>p.color===brushes[previous].color);
+    lastPen=Math.max(0,same);
+    if(prefs?.brushes){
+      penSlots[lastPen]={...brushes[previous],type:previous,
+        color:custom?penSlots[lastPen].color:brushes[previous].color};
+      penSlots[markerSlot]={...brushes.marker,type:'marker'};
+    }
+    slot=nib==='marker'?markerSlot:lastPen;
+  }
+  nib=brushNow().type;
+}
+
+
 try {
   const preferences = JSON.parse(localStorage.getItem(preferenceKey));
   if (Object.hasOwn(brushes, preferences?.nib)) nib = preferences.nib;
@@ -157,13 +208,14 @@ try {
   }
   if (typeof preferences?.palmRejection === 'boolean') palmRejection = preferences.palmRejection;
   palmManual = preferences?.palmManual === true;
+  restorePens(preferences);
 } catch {
-  // Ignore storage errors
+  nib=brushNow().type;
 }
 
 function savePreferences() {
   try {
-    localStorage.setItem(preferenceKey, JSON.stringify({ nib, brushes, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2 }));
+    localStorage.setItem(preferenceKey, JSON.stringify({ nib, pens:penSlots, slot, lastPen, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2 }));
   } catch {
     // Ignore storage errors
   }
@@ -228,6 +280,10 @@ function syncPaperPanel(next) {
 function renderState(next) {
   const noteChanged = state && state.noteId !== next.noteId;
   const switched = state && (noteChanged || state.pageIndex !== next.pageIndex);
+  // Export covers the whole note. Keep a manual choice through edits and autosaves.
+  if (!state || noteChanged || state.hasPdf !== next.hasPdf) {
+    $('pdf-a4').checked = !next.hasPdf;
+  }
   state = next;
   if (noteChanged || ((switched || !next.hasBackground) && ['bg','bg-stretch'].includes(mode))) activate(nib);
   if (document.activeElement !== $('title') && $('title')) $('title').value = next.title;
@@ -252,7 +308,8 @@ function renderState(next) {
   }
   const pageLabel = $('page-label');
   if (pageLabel) {
-    pageLabel.textContent = (next.sheetIndex + 1) + ' / ' + next.sheetCount;
+    const counter = (next.sheetIndex + 1) + ' / ' + next.sheetCount;
+    if (pageLabel.textContent !== counter) pageLabel.textContent = counter;
     pageLabel.setAttribute('aria-label','Mở mục lục, trang '+(next.sheetIndex+1)+' trên '+next.sheetCount);
   }
   const prevBtn = $('page-prev');
@@ -485,12 +542,9 @@ function activate(next) {
 
   canvas.dataset.tool = next;
   editor.setTool(next);
-  editor.setBrush(brushes[nib]);
+  editor.setBrush(brushNow());
   for (const button of all('[data-mode]')) {
-    const selected = button.id === 'pen'
-      ? Object.hasOwn(brushes, next)
-      : button.dataset.mode === next;
-    button.setAttribute('aria-pressed', selected);
+    button.setAttribute('aria-pressed', button.dataset.mode === next);
   }
   const shapeButton = $('shape-options');
   const shapeActive = Object.hasOwn(shapeNames, mode);
@@ -502,31 +556,109 @@ function activate(next) {
   const actionIcon = mode === 'pan' ? 'hand' : mode === 'laser' ? 'laser' : 'plus';
   const moreSvg = more?.querySelector('svg');
   if (moreSvg) moreSvg.outerHTML = icon(actionIcon);
-  const moreLabel = more?.querySelector('span');
-  if (moreLabel) moreLabel.textContent = mode === 'pan' ? 'Di chuyển' : 'Thêm';
+  more.title = mode === 'pan' ? 'Di chuyển · Thêm công cụ' : mode === 'laser' ? 'Bút laser · Thêm công cụ' : 'Thêm nội dung và công cụ';
   if (more) more.setAttribute('aria-pressed', actionIcon !== 'plus');
   updateBrush();
   if (Object.hasOwn(shapeNames, next)) applyShapeStyle();
+  else updateBucketUI();
 }
 
+// A filled circle shows the active nib. Resting dots preview the stroke width.
+const nibArt = {
+  pen:'<path d="M6 21v-5L10.5 6h3L18 16v5M6 16h12M12 6V3"/>',
+  pencil:'<path d="M7 21v-9l5-9 5 9v9M7 12h10M12 21v-9M10 6h4"/>',
+  fountain:'<path d="m12 1.5 5 10-2.4 8h-5.2L7 11.5Z M12 2v8"/><circle cx="12" cy="11.5" r="1.1"/><rect x="8.5" y="19.5" width="7" height="3" rx=".6"/>',
+  marker:'<path d="M5 21V14l3-4V5l8-2v7l3 4v7M5 14h14M8 10h8"/><path d="m8 7 8-2" stroke-width="3"/>'
+};
+const inkLabels = new Map();
+const penButtons = penSlots.map((_,i)=>{
+  const b=document.createElement('button');
+  b.id=i===0?'pen':i===markerSlot?'marker-tool':'pen-'+(i+1);
+  b.type='button';
+  b.className='pen-dot';
+  b.setAttribute('aria-controls','brush-panel');
+  b.setAttribute('aria-keyshortcuts',i===markerSlot?'5 H':String(i+1));
+  b.setAttribute('aria-expanded','false');
+  b.innerHTML='<span class="dot-face"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round"></svg></span>';
+  b.onclick=()=>{
+    if(mode===nib && slot===i) openFloatingPanel(b.id,'brush-panel');
+    else choosePen(i);
+  };
+  b.oncontextmenu=e=>{
+    e.preventDefault();
+    choosePen(i);
+    openFloatingPanel(b.id,'brush-panel');
+  };
+  $('quick-colors').append(b);
+  return b;
+});
+
+function choosePen(i) {
+  closePanel();
+  // Move keyboard focus with a shortcut when leaving a previously focused pen.
+  if (penButtons.includes(document.activeElement)) penButtons[i].focus({preventScroll:true});
+  slot=i;
+  if(i!==markerSlot) lastPen=i;
+  nib=brushNow().type;
+  activate(nib);
+  savePreferences();
+}
+function drawPenButtons() {
+  penButtons.forEach((b,i)=>{
+    const p=penSlots[i], current=i===slot && mode===nib;
+    const rgb=parseInt(p.color.slice(1),16);
+    const bright=(rgb>>16)*.299+((rgb>>8)&255)*.587+(rgb&255)*.114;
+    b.style.setProperty('--ink',p.color);
+    b.style.setProperty('--tip',bright>153?'#172437':'white');
+    const relativeWidth = p.width / penDefaults[i].width;
+    b.style.setProperty('--diameter',Math.min(52,20+9*relativeWidth)+'%');
+    b.classList.toggle('dotted',p.dashed);
+    b.classList.toggle('last-ink',i===lastPen);
+    b.setAttribute('aria-pressed',String(current));
+    if(b.dataset.type!==p.type){
+      b.dataset.type=p.type;
+      b.querySelector('svg').innerHTML=nibArt[p.type];
+    }
+    const name=i===markerSlot?nibNames.marker:nibNames[p.type]+' '+(i+1);
+    const color=inkLabels.get(p.color) || p.color;
+    const label=name+' · '+color+' · '+p.width+' px'+(p.dashed?' · Nét đứt':'');
+    b.setAttribute('aria-label',label);
+    b.title=label+(current?' · Chạm lại để chỉnh':' · Phím '+(i===markerSlot?'H':i+1));
+  });
+}
+
+const widths=all('.width-presets button');
+function syncWidthButtons(marker) {
+  const sizes=marker?[6,12,18]:[1.5,3,5];
+  widths.forEach((button,i)=>{
+    const w=sizes[i];
+    if(button.value!==String(w)){
+      button.value=String(w);
+      button.innerHTML='<i style="height:'+Math.min(w,10)+'px"></i>'+w+' px';
+    }
+    button.setAttribute('aria-pressed',brushNow().width===w);
+  });
+}
 function updateBrush() {
-  const brush = brushes[nib];
-  const penButton = $('pen');
-  const penSvg = penButton.querySelector('svg');
-  if (penSvg) penSvg.outerHTML = icon(nib);
-  penButton.title = `${nibNames[nib]} (B)`;
-  penButton.setAttribute('aria-label', nibNames[nib]);
-  penButton.style.setProperty('--brush-color', brush.color);
-  const rgb = Number.parseInt(brush.color.slice(1), 16);
-  const brightness = 0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255);
-  penButton.toggleAttribute('data-light-ink', brightness > 173);
-  if ($('pen-label').textContent !== nibNames[nib]) $('pen-label').textContent = nibNames[nib];
+  const brush = brushNow();
+  const marker = slot===markerSlot;
+  drawPenButtons();
+  $('brush-heading').textContent=marker?'Dạ quang':'Chỉnh bút '+(slot+1);
+  document.querySelector('.nib-types').hidden=marker;
+  $('ink-heading').textContent=marker?'Màu dạ quang':'Màu mực';
+  $('swatches').hidden=marker;
+  $('marker-swatches').hidden=!marker;
+  $('recent-colors').hidden=marker||!recentColors.length;
+  $('brush-panel').style.setProperty('--pen-ink',brush.color);
+  syncWidthButtons(marker);
   $('stroke-width').value = brush.width;
   $('stroke-size').value = `${brush.width} px`;
   $('dashed').checked = brush.dashed;
   paintBrushPreview($('preview-stroke'), { ...brush, type: nib, w: brush.width });
+  const targetPalette = $(marker ? 'marker-swatches' : 'swatches');
+  if (custom.parentElement !== targetPalette) targetPalette.append(custom);
   colorInput.value = brush.color;
-  for (const button of all('[data-color]')) {
+  for (const button of all('#brush-panel [data-color]')) {
     button.setAttribute('aria-pressed', button.dataset.color === brush.color);
   }
   for (const button of all('[data-nib]')) button.setAttribute('aria-pressed', button.dataset.nib === nib);
@@ -537,14 +669,12 @@ function updateBrush() {
 }
 
 function setColor(color) {
-  brushes[nib].color = color;
-  if (/^#[0-9a-fA-F]{6}$/.test(color)) {
+  brushNow().color = color;
+  if (nib !== 'marker' && validColor(color)) {
     recentColors = [color, ...recentColors.filter((c) => c.toLowerCase() !== color.toLowerCase())].slice(0, 6);
     renderRecent();
   }
-  if (shapeFillMode === 'pen') applyShapeStyle();
-  else updateBucketUI?.();
-  activate(Object.hasOwn(shapeNames, mode) ? mode : nib);
+  activate(nib);
   savePreferences();
 }
 
@@ -556,6 +686,7 @@ function addSwatches(container, palette, onPick = setColor) {
     button.style.setProperty('--ink', color);
     button.dataset.color = color;
     button.title = label;
+    if (container.closest('#brush-panel')) inkLabels.set(color, label);
     button.setAttribute('aria-label', label);
     button.onclick = () => onPick(color);
     container.append(button);
@@ -585,7 +716,18 @@ function renderRecent() {
   }
 }
 
-addSwatches($('swatches'), colors);
+addSwatches($('swatches'), [
+  ['#000000','Đen'], ['#404956','Xám đậm'], colors[7], colors[8], ['#dce1e8','Xám nhạt'], colors[9],
+  ['#ab1831','Đỏ thẫm'], ['#f90812','Đỏ'], colors[4], colors[12], colors[5], ['#ffdf00','Vàng tươi'],
+  ['#369933','Xanh lá'], ['#088463','Xanh lục'], colors[1], ['#00cbd2','Xanh lơ'], ['#0861ef','Xanh dương'], colors[0],
+  ['#56359c','Tím đậm'], ['#9b3cab','Tím'], colors[13], ['#fc77ae','Hồng phấn'], colors[14],
+]);
+addSwatches($('marker-swatches'), [
+  ['#ffff00','Vàng sáng'], ['#b5ff3d','Xanh chanh'], ['#47ff98','Xanh bạc hà'],
+  ['#49edff','Xanh lơ'], ['#bd91ff','Tím nhạt'], ['#ff78c5','Hồng sáng'],
+  ['#ffbd45','Cam'], ['#ff927e','San hô'], ['#ffee75','Vàng nhạt'],
+  ['#78cdff','Xanh da trời'], ['#ffadda','Hồng phấn'],
+]);
 renderRecent();
 const custom = document.createElement('label');
 custom.className = 'swatch custom-swatch';
@@ -615,7 +757,7 @@ function initPaperSwatches() {
         const nextStyle = { paperColor: col };
         if (col === '#1b3b2b') nextStyle.lineColor = '#3a5a49';
         else if (col === '#1e242c') nextStyle.lineColor = '#374151';
-        else if (state?.lineColor === '#3a5a49' || state?.lineColor === '#374151') nextStyle.lineColor = '#dce5ef';
+        else if (state?.lineColor === '#3a5a49' || state?.lineColor === '#374151') nextStyle.lineColor = '#82b7ef';
         editor.setPaperStyle(nextStyle);
       };
       bgHost.append(btn);
@@ -627,7 +769,7 @@ function initPaperSwatches() {
     const bgCustom = document.createElement('input');
     bgCustom.id = 'paper-bg-custom';
     bgCustom.type = 'color';
-    bgCustom.value = '#fdfdff';
+    bgCustom.value = '#ffffff';
     bgCustom.setAttribute('aria-label', 'Màu nền tùy chỉnh');
     bgCustom.oninput = () => editor.setPaperStyle({ paperColor: bgCustom.value });
     bgCustomWrap.append(bgCustom);
@@ -652,7 +794,7 @@ function initPaperSwatches() {
     const lineCustom = document.createElement('input');
     lineCustom.id = 'paper-line-custom';
     lineCustom.type = 'color';
-    lineCustom.value = '#dce5ef';
+    lineCustom.value = '#82b7ef';
     lineCustom.setAttribute('aria-label', 'Màu đường kẻ tùy chỉnh');
     lineCustom.oninput = () => editor.setPaperStyle({ lineColor: lineCustom.value });
     lineCustomWrap.append(lineCustom);
@@ -665,7 +807,7 @@ for (const btn of all('[data-paper-kind]')) {
   btn.onclick = () => editor.setPaperStyle({ paper: btn.dataset.paperKind });
 }
 if ($('paper-color-reset')) {
-  $('paper-color-reset').onclick = () => editor.setPaperStyle({ paperColor: '#fdfdff', lineColor: '#dce5ef' });
+  $('paper-color-reset').onclick = () => editor.setPaperStyle({ paperColor: '#ffffff', lineColor: '#82b7ef' });
 }
 
 function closePanel(restoreFocus = false) {
@@ -729,8 +871,6 @@ function openFloatingPanel(buttonId, panelId, activateTool) {
 }
 
 for (const [buttonId, panelId, activateTool] of [
-  ['brush-options', 'brush-panel', () => activate(nib)],
-  ['eraser-options', 'eraser-panel', () => activate('eraser')],
   ['shape-options', 'shape-panel'],
   ['paper-options', 'paper-panel'],
   ['more-options', 'more-panel'],
@@ -748,16 +888,23 @@ document.addEventListener('pointerdown', (event) => {
 }, true);
 window.addEventListener('resize', positionPanel);
 document.querySelector('.ribbon')?.addEventListener('scroll', positionPanel);
+navigator.windowControlsOverlay?.addEventListener('geometrychange', positionPanel);
 
 for (const button of all('[data-mode]')) {
   button.onclick = () => {
-    activate(button.id === 'pen' ? nib : button.dataset.mode);
+    if (button.id==='eraser' && mode==='eraser') {
+      openFloatingPanel('eraser','eraser-panel');
+      return;
+    }
+    activate(button.dataset.mode);
     closePanel(true);
   };
 }
 for (const button of all('[data-nib]')) {
   button.onclick = () => {
+    if (slot===markerSlot) return;
     nib = button.dataset.nib;
+    brushNow().type = nib;
     activate(nib);
     savePreferences();
   };
@@ -799,7 +946,7 @@ for (const button of shapeCells) {
 }
 
 function currentShapeFill() {
-  if (shapeFillMode === 'pen') return brushes[nib].color;
+  if (shapeFillMode === 'pen') return brushNow().color;
   return null;
 }
 
@@ -808,7 +955,7 @@ function updateBucketUI() {
   if (!btn) return;
   const on = shapeFillMode !== 'none';
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  btn.style.setProperty('--bucket-fill', brushes[nib].color);
+  btn.style.setProperty('--bucket-fill', brushNow().color);
   const label = btn.querySelector('.fill-bucket-label');
   if (label) label.textContent = on ? 'Đang tô' : 'Không tô';
 }
@@ -816,7 +963,7 @@ function updateBucketUI() {
 function applyShapeStyle() {
   const fill = currentShapeFill();
   editor.setBrush({
-    ...brushes[nib],
+    ...brushNow(),
     dashed: shapeStroke === 'dashed',
     strokeStyle: shapeStroke,
     shapeFill: fill,
@@ -830,13 +977,21 @@ $('fill-bucket').onclick = () => {
   if (Object.hasOwn(shapeNames, mode)) activate(shape);
 };
 
-$('stroke-width').oninput = (event) => {
-  brushes[nib].width = Number(event.target.value);
+$('reset-pen').onclick = () => {
+  penSlots[slot] = {...penDefaults[slot]};
+  nib = brushNow().type;
   activate(nib);
   savePreferences();
 };
+function setPenWidth(value) {
+  brushNow().width = Math.min(20, Math.max(1, value));
+  activate(nib);
+  savePreferences();
+}
+widths.forEach(button => button.onclick = () => setPenWidth(Number(button.value)));
+$('stroke-width').oninput = event => setPenWidth(Number(event.target.value));
 $('dashed').onchange = (event) => {
-  brushes[nib].dashed = event.target.checked;
+  brushNow().dashed = event.target.checked;
   activate(nib);
   savePreferences();
 };
@@ -870,7 +1025,8 @@ updateEraserSize(eraserSize);
 
 function moveEraserCursor(event) {
   const invertedPen = event.pointerType === 'pen' && (event.buttons & 32) !== 0;
-  eraserCursor.hidden = mode !== 'eraser' && !invertedPen;
+  const mouseErase = event.pointerType==='mouse' && (event.buttons & 2) && Object.hasOwn(nibNames, mode);
+  eraserCursor.hidden = mode !== 'eraser' && !invertedPen && !mouseErase;
   if (eraserCursor.hidden) return;
   const half = eraserSize / 2;
   eraserCursor.style.transform = `translate3d(${event.offsetX - half}px, ${event.offsetY - half}px, 0)`;
@@ -878,7 +1034,7 @@ function moveEraserCursor(event) {
 for (const name of ['pointerdown', 'pointermove']) canvas.addEventListener(name, moveEraserCursor);
 for (const name of ['pointerleave', 'pointercancel']) canvas.addEventListener(name, () => { eraserCursor.hidden = true; });
 canvas.addEventListener('pointerup', (event) => {
-  if (event.pointerType !== 'mouse') eraserCursor.hidden = true;
+  if (event.pointerType !== 'mouse' || mode !== 'eraser') eraserCursor.hidden = true;
 });
 
 $('undo').onclick = () => editor.undo();
@@ -929,10 +1085,10 @@ if ($('print-pdf')) {
 $('delete-selection').onclick = () => editor.deleteSelection();
 $('duplicate-selection').onclick = () => editor.duplicateSelection();
 const selWidthSteps = [1, 1.5, 2, 3, 4, 6, 8, 10, 14, 20];
-let selWidth = brushes[nib]?.width || 2;
+let selWidth = brushNow()?.width || 2;
 function syncSelectionStripWidth(val) {
   if (Number.isFinite(val)) selWidth = val;
-  else selWidth = Math.round((brushes[nib]?.width || 2) * 10) / 10;
+  else selWidth = Math.round((brushNow()?.width || 2) * 10) / 10;
   if ($('sel-width-label')) $('sel-width-label').textContent = `${selWidth}px`;
 }
 if ($('sel-colors')) {
@@ -972,22 +1128,23 @@ $('join-style').onchange=updateJoinStyle;
 $('join-mid').onchange=$('join-cross').onchange=updateJoinStyle;
 $('join-done').onclick=()=>activate(nib);
 
-const dockKey='ink-study-page-dock';
-function setDockCollapsed(collapsed) {
+const dockKey='ink-study-page-dock-v2';
+function showPageDock(visible) {
   const toggle=$('dock-toggle');
-  toggle.parentElement.classList.toggle('is-collapsed',collapsed);
-  toggle.setAttribute('aria-expanded',String(!collapsed));
-  toggle.title=collapsed?'Mở thanh trang':'Thu gọn thanh trang';
+  $('page-dock').hidden=!visible;
+  toggle.setAttribute('aria-expanded',String(visible));
+  toggle.title=visible?'Ẩn thanh trang và thu phóng':'Mở thanh trang và thu phóng';
   toggle.setAttribute('aria-label',toggle.title);
-  $('dock-items').inert=collapsed;
 }
-try { setDockCollapsed(localStorage.getItem(dockKey)==='closed'); }
-catch { setDockCollapsed(false); }
+try { showPageDock(localStorage.getItem(dockKey)!=='closed'); }
+catch { showPageDock(true); }
 $('dock-toggle').onclick=()=>{
-  const collapsed=!$('dock-toggle').parentElement.classList.contains('is-collapsed');
-  setDockCollapsed(collapsed);
-  try {localStorage.setItem(dockKey,collapsed?'closed':'open');} catch {}
+  closePanel();
+  const visible=$('page-dock').hidden;
+  showPageDock(visible);
+  try { localStorage.setItem(dockKey,visible?'open':'closed'); } catch {}
 };
+$('more-page').onclick=()=>{ closePanel(); editor.addPage(true); };
 $('page-prev').onclick = () => editor.jumpToPageNumber(state.sheetIndex);
 $('page-next').onclick = () => editor.jumpToPageNumber(state.sheetIndex + 2);
 $('page-add').onclick = () => editor.addPage(true);
@@ -1098,7 +1255,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (document.querySelector('#study[open]')) return;
+  if (document.querySelector('dialog[open]')) return;
   if (event.key !== 'Escape' && (!$('pdf-modal').hidden || !$('install-guide').hidden)) return;
   if (event.key === 'Escape') {
     if (!$('pdf-modal').hidden) { closePdfModal(); return; }
@@ -1135,7 +1292,14 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.altKey) return;
   if (key === 'delete' || key === 'backspace') editor.deleteSelection();
-  if (key === 'b') activate(nib);
+  if (key === 'b') choosePen(lastPen);
+  if (key === 'h') choosePen(markerSlot);
+  if (/^[1-7]$/.test(key)) choosePen(Number(key)-1);
+  if (mode===nib && (key === '[' || key === ']')) {
+    event.preventDefault();
+    setPenWidth(brushNow().width + (key === ']' ? .5 : -.5));
+  }
+  if (['e','v','t','l'].includes(key)) closePanel();
   if (key === 'e') activate('eraser');
   if (key === 'v') activate('select');
   if (key === 't') activate('text');
@@ -1278,6 +1442,7 @@ function openLibrary() {
   $('library-panel').style.pointerEvents = 'auto';
   $('drawer-title').textContent = 'Mục lục trang';
   $('toc-toggle').setAttribute('aria-expanded','true');
+  $('page-label').setAttribute('aria-expanded','true');
   renderTocPanel();
   if (!$('library-backdrop')) {
     const backdrop = document.createElement('button');
@@ -1297,6 +1462,7 @@ function closeLibrary() {
   $('library-panel').hidden = true;
   $('library-toggle').setAttribute('aria-expanded', 'false');
   $('toc-toggle')?.setAttribute('aria-expanded', 'false');
+  $('page-label').setAttribute('aria-expanded','false');
   const backdrop = $('library-backdrop');
   if (backdrop) { backdrop.hidden = true; backdrop.style.pointerEvents = 'none'; }
   if ($('doc-sheet')?.hidden !== false) document.body.classList.remove('sheet-open');
@@ -1589,6 +1755,7 @@ if ($('doc-gap-mode')) $('doc-gap-mode').onclick = () => {
   activate('bg-stretch');
 };
 if ($('gap-tool')) $('gap-tool').onclick = () => {
+  closePanel();
   activate(mode === 'bg-stretch' ? nib : 'bg-stretch');
 };
 if ($('gap-dock')) $('gap-dock').onclick = () => {
@@ -1648,7 +1815,7 @@ $('sheet-backdrop').onclick = () => {
 if ($('open-paper-from-doc')) {
   $('open-paper-from-doc').onclick = () => {
     closeDocSheet();
-    openFloatingPanel('paper-options', 'paper-panel');
+    openFloatingPanel($('paper-options').offsetWidth ? 'paper-options' : 'doc-menu', 'paper-panel');
   };
 }
 
@@ -1715,11 +1882,15 @@ if ($('backup-input')) {
   };
 }
 
-$('toolbar-collapse').onclick = () => {
-  const ribbon = document.querySelector('.ribbon');
-  const collapsed = ribbon.classList.toggle('toolbar-collapsed');
-  $('toolbar-collapse').setAttribute('aria-pressed', collapsed ? 'true' : 'false');
-};
+function setRibbonCollapsed(collapsed) {
+  closePanel();
+  document.querySelector('.ribbon').classList.toggle('toolbar-collapsed', collapsed);
+  $('toolbar-collapse').setAttribute('aria-pressed', String(collapsed));
+  $('toolbar-collapse').title = collapsed ? 'Mở thanh công cụ' : 'Thu gọn thanh công cụ';
+  $('toolbar-collapse').setAttribute('aria-label', $('toolbar-collapse').title);
+  $('toolbar-collapse').querySelector('span').textContent = $('toolbar-collapse').title;
+}
+$('toolbar-collapse').onclick = () => setRibbonCollapsed($('toolbar-collapse').getAttribute('aria-pressed') !== 'true');
 
 const palm = $('palm-reject');
 if (palm) {
@@ -1838,7 +2009,7 @@ async function openIsFromFile(file, handle = null) {
 
 $('share-is-btn').onclick = () => saveIsFile(true, true);
 if ($('save-is-btn')) $('save-is-btn').onclick = () => saveIsFile(false);
-if ($('dock-save-is')) $('dock-save-is').onclick = () => saveIsFile(false);
+$('dock-save-is').onclick = () => { closePanel(); saveIsFile(false); };
 if ($('open-is-btn')) {
   $('open-is-btn').onclick = async () => {
     if (typeof window.showOpenFilePicker === 'function') {
@@ -1920,7 +2091,13 @@ window.addEventListener('ink-open-external-is', async (e) => {
   }
 });
 setupToolbar({
-  $, icon, colors, addSwatches, getInk: () => brushes[nib].color, setColor, showToast,
+  $, icon, showToast, defaults:penDefaults.map(p=>p.color),
+  getPalette: () => penSlots.map(p=>p.color),
+  applyPalette(palette) {
+    palette.forEach((color,i)=>penSlots[i].color=color);
+    activate(mode);
+    savePreferences();
+  },
   closeMenus() { commitTextOverlay(); closePanel(); closeDocSheet(); closeLibrary(); },
   openPanel: openFloatingPanel,
 });
