@@ -1,4 +1,4 @@
-# Ink Study · Bản web 0.45.1
+# Ink Study · Bản web 0.45.2
 
 Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng dụng web (PWA). Sổ và ghi chú được lưu trong trình duyệt trên thiết bị đang dùng. Đưa mã lên GitHub chỉ cập nhật ứng dụng. Muốn chuyển bài giữa các máy, hãy xuất tệp ghi chú hoặc bản sao lưu.
 
@@ -21,8 +21,8 @@ Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng d�
 
 ## Viết, vẽ và chèn tài liệu
 
-- Chạm một trong bảy chấm màu để viết. Nút đang chọn hiện hình ngòi bút. Chạm lại hoặc nhấp chuột phải lên chấm màu để chỉnh. Mỗi bút nhớ riêng màu mực, kiểu ngòi, độ dày và nét đứt. Nút thứ năm là bút dạ quang.
-- Nhấn **1–4**, **6** hoặc **7** để chuyển bút, **H** hoặc **5** để tô sáng, **B** để trở về bút viết vừa dùng. Phím **[** và **]** giảm hoặc tăng độ dày 0,5 px. Khi đang viết, giữ chuột phải và kéo trên giấy để gôm tạm thời.
+- Chạm một trong bảy chấm màu để viết. Nút đang chọn hiện hình ngòi bút. Chạm lại hoặc nhấp chuột phải lên chấm màu để chỉnh. Mỗi bút nhớ riêng màu mực, kiểu ngòi, độ dày và nét đứt. Bút số 5 mặc định là **Dạ quang**. Bạn có thể đổi bất kỳ bút nào sang **Dạ quang** hoặc đổi lại để viết. Mỗi bút giữ nguyên màu và nhớ độ dày riêng khi chuyển giữa viết và tô sáng.
+- Nhấn **1–7** để chọn bút theo vị trí, **H** để dùng lại bút dạ quang gần nhất và **B** để trở về bút viết vừa dùng. Phím **[** và **]** giảm hoặc tăng độ dày 0,5 px. Khi đang viết, giữ chuột phải và kéo trên giấy để gôm tạm thời.
 - Mở **+ → Tùy chỉnh thanh công cụ** để đổi các màu và ghim công cụ. Bấm **Áp dụng** để ghi nhớ trên trình duyệt. Các công cụ không đủ chỗ nằm trong **+**. Để khôi phục riêng một bút, mở bảng chỉnh của bút đó rồi chọn **Đặt lại bút**.
 - Vẽ một nét gần thẳng rồi giữ yên đầu bút 1,5 giây để nắn thẳng. Có thể kéo chỉnh đầu nét trước khi nhấc bút. Nét vẫn dùng loại bút, màu và độ dày đang viết.
 

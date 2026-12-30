@@ -1,6 +1,6 @@
-import { setupToolbar } from './toolbar.js?v=0.45.1';
-import { setupStudy } from './study.js?v=0.45.1';
-import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.1';
+import { setupToolbar } from './toolbar.js?v=0.45.2';
+import { setupStudy } from './study.js?v=0.45.2';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.2';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -145,11 +145,19 @@ const penDefaults = [
   { type:'pen', color:'#00cbd2', width:3 },
   { type:'pen', color:'#9b3cab', width:3 }
 ].map(p=>({...p,dashed:false}));
-const markerSlot = penDefaults.findIndex(p=>p.type==='marker');
+const defaultMarkerSlot = penDefaults.findIndex(p=>p.type==='marker');
 const penSlots = penDefaults.map(p=>({...p}));
 const validColor = s => typeof s==='string' && /^#[0-9a-f]{6}$/i.test(s);
-let slot = 2, lastPen = 2;
+let slot = 2, lastPen = 2, lastMarker = defaultMarkerSlot;
 const brushNow = () => penSlots[slot];
+// B and H follow the last used pen of each kind, even after a slot changes type.
+function rememberPen() {
+  nib = brushNow().type;
+  if (nib === 'marker') lastMarker = slot;
+  else lastPen = slot;
+  if (penSlots[lastMarker]?.type !== 'marker') lastMarker = penSlots.findIndex(p=>p.type==='marker');
+  if (!penSlots[lastPen] || penSlots[lastPen].type === 'marker') lastPen = penSlots.findIndex(p=>p.type!=='marker');
+}
 function restorePens(prefs) {
   if (Array.isArray(prefs?.pens) && [5,penSlots.length].includes(prefs.pens.length)) {
     // Preserve edited pens in their original slots when upgrading from the five-pen layout.
@@ -158,12 +166,14 @@ function restorePens(prefs) {
       if (!p || !validColor(p.color) || !Number.isFinite(p.width)) return;
       if (prefs.pens.length===5 && p.type==='pen' && !p.dashed &&
           oldDefaults[i]?.[0]===p.color && oldDefaults[i][1]===p.width) return;
-      const type=i===markerSlot?'marker':['pen','fountain','pencil'].includes(p.type)?p.type:'pen';
+      const type=Object.hasOwn(nibNames,p.type) ? p.type : penDefaults[i].type;
       penSlots[i]={type,color:p.color.toLowerCase(),width:Math.min(20,Math.max(1,p.width)),dashed:!!p.dashed};
+      if (Number.isFinite(p.otherWidth)) penSlots[i].otherWidth=Math.min(20,Math.max(1,p.otherWidth));
     });
-    if (Number.isInteger(prefs.lastPen) && prefs.lastPen>=0 &&
-        prefs.lastPen<prefs.pens.length && prefs.lastPen!==markerSlot) lastPen=prefs.lastPen;
-    slot=prefs.slot===markerSlot?markerSlot:lastPen;
+    const validSlot = i => Number.isInteger(i) && i>=0 && i<prefs.pens.length;
+    if (validSlot(prefs.lastPen)) lastPen=prefs.lastPen;
+    if (validSlot(prefs.lastMarker)) lastMarker=prefs.lastMarker;
+    slot=validSlot(prefs.slot) ? prefs.slot : lastPen;
   } else if (prefs?.brushes || localStorage.getItem('ink-study-toolbar-v1')) {
     // Migrate 0.43 colors without overwriting the user's chosen shortcuts.
     let palette;
@@ -171,16 +181,16 @@ function restorePens(prefs) {
     const custom=Array.isArray(palette) && palette.length===4 && palette.every(validColor);
     if (custom) palette.forEach((color,i)=>penSlots[i].color=color.toLowerCase());
     const previous=nib==='marker'?'pen':nib;
-    const same=penSlots.slice(0,markerSlot).findIndex(p=>p.color===brushes[previous].color);
+    const same=penSlots.slice(0,defaultMarkerSlot).findIndex(p=>p.color===brushes[previous].color);
     lastPen=Math.max(0,same);
     if(prefs?.brushes){
       penSlots[lastPen]={...brushes[previous],type:previous,
         color:custom?penSlots[lastPen].color:brushes[previous].color};
-      penSlots[markerSlot]={...brushes.marker,type:'marker'};
+      penSlots[defaultMarkerSlot]={...brushes.marker,type:'marker'};
     }
-    slot=nib==='marker'?markerSlot:lastPen;
+    slot=nib==='marker'?defaultMarkerSlot:lastPen;
   }
-  nib=brushNow().type;
+  rememberPen();
 }
 
 
@@ -215,7 +225,7 @@ try {
 
 function savePreferences() {
   try {
-    localStorage.setItem(preferenceKey, JSON.stringify({ nib, pens:penSlots, slot, lastPen, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2 }));
+    localStorage.setItem(preferenceKey, JSON.stringify({ nib, pens:penSlots, slot, lastPen, lastMarker, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2 }));
   } catch {
     // Ignore storage errors
   }
@@ -573,11 +583,10 @@ const nibArt = {
 const inkLabels = new Map();
 const penButtons = penSlots.map((_,i)=>{
   const b=document.createElement('button');
-  b.id=i===0?'pen':i===markerSlot?'marker-tool':'pen-'+(i+1);
+  b.id=i===0?'pen':i===defaultMarkerSlot?'marker-tool':'pen-'+(i+1);
   b.type='button';
   b.className='pen-dot';
   b.setAttribute('aria-controls','brush-panel');
-  b.setAttribute('aria-keyshortcuts',i===markerSlot?'5 H':String(i+1));
   b.setAttribute('aria-expanded','false');
   b.innerHTML='<span class="dot-face"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round"></svg></span>';
   b.onclick=()=>{
@@ -598,8 +607,7 @@ function choosePen(i) {
   // Move keyboard focus with a shortcut when leaving a previously focused pen.
   if (penButtons.includes(document.activeElement)) penButtons[i].focus({preventScroll:true});
   slot=i;
-  if(i!==markerSlot) lastPen=i;
-  nib=brushNow().type;
+  rememberPen();
   activate(nib);
   savePreferences();
 }
@@ -610,20 +618,23 @@ function drawPenButtons() {
     const bright=(rgb>>16)*.299+((rgb>>8)&255)*.587+(rgb&255)*.114;
     b.style.setProperty('--ink',p.color);
     b.style.setProperty('--tip',bright>153?'#172437':'white');
-    const relativeWidth = p.width / penDefaults[i].width;
+    const relativeWidth = p.width / (p.type==='marker' ? 6 : 3);
     b.style.setProperty('--diameter',Math.min(52,20+9*relativeWidth)+'%');
     b.classList.toggle('dotted',p.dashed);
     b.classList.toggle('last-ink',i===lastPen);
+    b.classList.toggle('last-marker',i===lastMarker);
+    const shortcut=i===lastMarker?'H':i===lastPen?'B':'';
+    b.setAttribute('aria-keyshortcuts', [i+1,shortcut].join(' ').trim());
     b.setAttribute('aria-pressed',String(current));
     if(b.dataset.type!==p.type){
       b.dataset.type=p.type;
       b.querySelector('svg').innerHTML=nibArt[p.type];
     }
-    const name=i===markerSlot?nibNames.marker:nibNames[p.type]+' '+(i+1);
+    const name=nibNames[p.type]+' '+(i+1);
     const color=inkLabels.get(p.color) || p.color;
     const label=name+' · '+color+' · '+p.width+' px'+(p.dashed?' · Nét đứt':'');
     b.setAttribute('aria-label',label);
-    b.title=label+(current?' · Chạm lại để chỉnh':' · Phím '+(i===markerSlot?'H':i+1));
+    b.title=label+(current?' · Chạm lại để chỉnh':' · Phím '+(shortcut || i+1));
   });
 }
 
@@ -641,10 +652,9 @@ function syncWidthButtons(marker) {
 }
 function updateBrush() {
   const brush = brushNow();
-  const marker = slot===markerSlot;
+  const marker = brush.type==='marker';
   drawPenButtons();
-  $('brush-heading').textContent=marker?'Dạ quang':'Chỉnh bút '+(slot+1);
-  document.querySelector('.nib-types').hidden=marker;
+  $('brush-heading').textContent='Chỉnh bút '+(slot+1);
   $('ink-heading').textContent=marker?'Màu dạ quang':'Màu mực';
   $('swatches').hidden=marker;
   $('marker-swatches').hidden=!marker;
@@ -902,9 +912,17 @@ for (const button of all('[data-mode]')) {
 }
 for (const button of all('[data-nib]')) {
   button.onclick = () => {
-    if (slot===markerSlot) return;
-    nib = button.dataset.nib;
-    brushNow().type = nib;
+    const brush = brushNow();
+    const next = button.dataset.nib;
+    if (brush.type === next) return;
+    // Keep the same ink, but remember separate widths for writing and highlighting.
+    if ((next === 'marker') !== (brush.type === 'marker')) {
+      const width = brush.otherWidth ?? (next === 'marker' ? 6 : 3);
+      brush.otherWidth = brush.width;
+      brush.width = width;
+    }
+    brush.type = next;
+    rememberPen();
     activate(nib);
     savePreferences();
   };
@@ -979,7 +997,7 @@ $('fill-bucket').onclick = () => {
 
 $('reset-pen').onclick = () => {
   penSlots[slot] = {...penDefaults[slot]};
-  nib = brushNow().type;
+  rememberPen();
   activate(nib);
   savePreferences();
 };
@@ -1292,8 +1310,11 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.altKey) return;
   if (key === 'delete' || key === 'backspace') editor.deleteSelection();
-  if (key === 'b') choosePen(lastPen);
-  if (key === 'h') choosePen(markerSlot);
+  if (key === 'b' || key === 'h') {
+    const target = key === 'h' ? lastMarker : lastPen;
+    if (target >= 0) choosePen(target);
+    else showToast(key === 'h' ? 'Chạm lại một bút và chọn Dạ quang.' : 'Chạm lại một bút và chọn Bút bi, Bút mực hoặc Bút chì.');
+  }
   if (/^[1-7]$/.test(key)) choosePen(Number(key)-1);
   if (mode===nib && (key === '[' || key === ']')) {
     event.preventDefault();

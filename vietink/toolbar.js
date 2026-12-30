@@ -28,7 +28,7 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
 
   const slots = defaults.map((color,i)=>{
     const slot = document.createElement('label');
-    slot.innerHTML = '<input type="color"><span>'+(i===4?'Dạ quang':'Bút '+(i+1))+'</span>';
+    slot.innerHTML = '<input type="color"><span>'+('Bút '+(i+1))+'</span>';
     const input = slot.querySelector('input');
     input.setAttribute('aria-label','Đổi màu nhanh '+(i+1));
     $('quick-pickers').append(slot);
