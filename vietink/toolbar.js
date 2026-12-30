@@ -1,7 +1,8 @@
 // Custom shortcuts are local UI preferences, independent of notebook data.
-export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, closeMenus, openPanel, showToast }) {
+export function setupToolbar({ $, icon, colors, addSwatches, getInk, setColor, closeMenus, openPanel, showToast }) {
   const key = 'ink-study-toolbar-v1';
   const bar = $('toolbar'), ribbon = bar.closest('.ribbon'), dialog = $('toolbar-settings');
+  const defaults = colors.slice(0,4).map(([hex])=>hex);
   const tools = [
     ['shape-options','Hình học','shapes'],
     ['select','Chọn vùng','select','more-select'],
@@ -9,31 +10,40 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
     ['math-tool','Toán học','shapes','more-math'],
     ['redo','Làm lại','redo','more-redo'],
     ['paper-options','Kiểu giấy','paper'],
+    ['toc-toggle','Mục lục','toc'],
     ['pin-laser','Bút laser','laser','laser'],
     ['pin-pan','Di chuyển giấy','hand','pan'],
     ['pin-image','Chèn ảnh','image','more-image'],
     ['pin-pdf','Chèn PDF','pdf','more-pdf'],
   ];
-  const standard = ['shape-options','select','redo'];
-  let pinned = [...standard];
+  const standard = tools.map(([id])=>id).filter(id=>!id.startsWith('pin-'));
+  let palette = [...defaults], pinned = [...standard];
   try {
     const prefs = JSON.parse(localStorage.getItem(key));
-    if (Array.isArray(prefs?.pinned)) {
-      const ids = [...new Set(prefs.pinned.filter(id=>tools.some(t=>t[0]===id)))];
-      // Replace the old factory layout, but keep pins deliberately chosen by the user.
-      const oldLayout = ['shape-options','select','text-tool','math-tool','redo','paper-options'];
-      if (ids.join()!==oldLayout.join() || !prefs.pinned.includes('toc-toggle')) pinned=ids;
-    }
+    if (Array.isArray(prefs?.palette) && prefs.palette.length === 4 &&
+        prefs.palette.every(v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v))) palette = prefs.palette;
+    if (Array.isArray(prefs?.pinned)) pinned = [...new Set(prefs.pinned.filter(id=>tools.some(t=>t[0]===id)))];
   } catch { /* Storage unavailable or invalid. */ }
 
   const slots = defaults.map((color,i)=>{
     const slot = document.createElement('label');
-    slot.innerHTML = '<input type="color"><span>'+(i===4?'Dạ quang':'Bút '+(i+1))+'</span>';
+    slot.innerHTML = '<input type="color"><span>Màu '+(i+1)+'</span>';
     const input = slot.querySelector('input');
     input.setAttribute('aria-label','Đổi màu nhanh '+(i+1));
     $('quick-pickers').append(slot);
     return input;
   });
+  function renderColors() {
+    for (const host of [$('quick-colors'),$('brush-quick-colors')]) {
+      host.replaceChildren();
+      addSwatches(host,palette.map((hex,i)=>[hex,'Màu nhanh '+(i+1)+' · '+hex]));
+      Array.from(host.children).forEach((button,i)=>{
+        button.setAttribute('aria-pressed',palette[i]===getInk());
+        button.title+=' · Nhấp chuột phải để đổi';
+        button.oncontextmenu=e=>{e.preventDefault();openSettings(i);};
+      });
+    }
+  }
   let draft;
   const options = tools.map(([id,label,glyph,other])=>{
     const extra = id.startsWith('pin-');
@@ -61,9 +71,7 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
         if (id==='shape-options' || id==='paper-options') openPanel('more-options',id.replace('options','panel'));
         else button.click();
       };
-      fallback.id='more-'+id.replace('-options','');
-      if (id==='shape-options') $('more-select').before(fallback);
-      else $('toolbar-collapse').before(fallback);
+      $('more-panel').append(fallback);
     }
     fallback.style.display='flex';
     const row=document.createElement('label');
@@ -78,60 +86,63 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
     return {id,button,check,fallback};
   });
 
-  // Keep the seven pens centered. Measure the two sides independently, since
-  // one long group must never cover the pens or push the other side offscreen.
-  const pens = bar.querySelector('.writing');
-  const phone = matchMedia('(max-width:639px)');
-  const save = $('dock-save-is'), counter = $('page-label');
+  // On narrow screens prefer recently pinned commands. All others stay in +.
   function fit() {
-    // Move the actual controls so the page count and save action always stay in sync.
-    if (phone.matches && bar.contains(save)) {
-      $('more-actions').prepend(save,counter);
-    } else if (!phone.matches && !bar.contains(save)) {
-      $('undo').before(save);
-      $('dock-toggle').after(counter);
-    }
-    const focus = ribbon.classList.contains('toolbar-collapsed');
-    for (const {id,button} of options) button.hidden=focus || !pinned.includes(id);
-    const half = (bar.clientWidth-pens.offsetWidth)/2;
-    for (let i=pinned.length-1; i>=0; --i) {
-      const button=$(pinned[i]);
-      if (button.hidden) continue;
-      const group=button.parentElement;
-      if (group.offsetWidth>half) button.hidden=true;
+    const custom = pinned.join() !== standard.join();
+    bar.classList.toggle('has-pins',custom);
+    bar.classList.remove('compact-labels','compact-colors');
+    for (const {id,button} of options) button.hidden=!pinned.includes(id);
+    const style=getComputedStyle(ribbon);
+    const available=ribbon.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+    const tooWide=()=>bar.offsetWidth>available+1 || bar.scrollWidth>bar.clientWidth+1;
+    if (tooWide()) bar.classList.add('compact-labels');
+    if (tooWide()) bar.classList.add('compact-colors');
+    for (let i=pinned.length-1;i>=0 && tooWide();i--) {
+      const tool=$(pinned[i]);
+      if(tool.offsetWidth) tool.hidden=true;
     }
     for (const {button,fallback} of options) fallback.hidden=!!button.offsetWidth;
   }
-  window.addEventListener('resize',fit);
-  new MutationObserver(fit).observe(ribbon,{attributes:true,attributeFilter:['class']});
-  new MutationObserver(fit).observe($('page-label'),{childList:true});
-  document.fonts?.ready.then(fit);
+  let frame;
+  function scheduleFit() {
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(fit);
+  }
+  window.addEventListener('resize',scheduleFit);
+  new MutationObserver(scheduleFit).observe($('gap-tool'),{attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(scheduleFit).observe(ribbon,{attributes:true,attributeFilter:['class']});
+  new MutationObserver(scheduleFit).observe($('pen-label'),{childList:true});
+  document.fonts?.ready.then(scheduleFit);
 
   function fillForm(next,inks) {
     draft=[...next];
     slots.forEach((input,i)=>input.value=inks[i]);
     for (const {check,id} of options) check.checked=draft.includes(id);
   }
-  function openSettings() {
+  function openSettings(slot) {
     closeMenus();
-    fillForm(pinned,getPalette());
+    fillForm(pinned,palette);
     dialog.showModal();
     dialog.scrollTop=0;
+    if (Number.isInteger(slot)) slots[slot].focus();
   }
-  for (const id of ['customize-tools','doc-customize']) $(id).onclick=openSettings;
+  for (const id of ['customize-tools','customize-colors','doc-customize']) $(id).onclick=()=>openSettings();
   $('toolbar-cancel').onclick=()=>dialog.close();
   $('toolbar-default').onclick=()=>fillForm(standard,defaults);
   $('toolbar-apply').onclick=()=>{
-    const palette=slots.map(input=>input.value);
+    const selected=palette.indexOf(getInk());
+    palette=slots.map(input=>input.value);
     pinned=[...draft];
     dialog.close();
-    applyPalette(palette);
+    renderColors();
+    if (selected>=0 && getInk()!==palette[selected]) setColor(palette[selected]);
     fit();
     try {
-      localStorage.setItem(key,JSON.stringify({pinned}));
+      localStorage.setItem(key,JSON.stringify({palette,pinned}));
     } catch {
       showToast('Đã áp dụng tạm thời. Trình duyệt không lưu được tùy chỉnh.');
     }
   };
+  renderColors();
   fit();
 }

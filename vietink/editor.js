@@ -1,4 +1,4 @@
-import { constructionPoints, sameSegment } from './sheets.js?v=0.45.0';
+import { constructionPoints, sameSegment } from './sheets.js?v=0.43.0';
 import {
   idbGetLibrary,
   idbSetLibrary,
@@ -7,15 +7,15 @@ import {
   idbDeletePdf,
   arrayBufferToBase64,
   base64ToArrayBuffer,
-} from './storage.js?v=0.45.0';
+} from './storage.js?v=0.43.0';
 
 const trashLifetime = 7 * 24 * 60 * 60 * 1000;
 const trashDeadline = item => Number(item.deletedAt) + trashLifetime;
 const storageKey = 'vietink-trial-2026-v2';
 const libraryKey = 'vietink-library-v1';
 const paperWidth = 900;
-const defaultPaperColor = '#ffffff';
-const defaultLineColor = '#82b7ef';
+const defaultPaperColor = '#fdfdff';
+const defaultLineColor = '#dce5ef';
 const paperKinds = new Set(['lines', 'grid', 'dots', 'blank']);
 const shapeKinds = new Set([
   'line', 'arrow', 'double_arrow',
@@ -67,7 +67,7 @@ function isDarkColor(hex) {
 }
 
 function blankPage(paper = 'lines', paperColor = defaultPaperColor, lineColor = defaultLineColor) {
-  return { paper, notebookRules: true, paperColor, lineColor, height: 3200, marks: [], bg: null };
+  return { paper, paperColor, lineColor, height: 3200, marks: [], bg: null };
 }
 
 function normalizeBg(bg) {
@@ -194,21 +194,15 @@ function normalizeNote(doc) {
     };
   }
   const pages = Array.isArray(doc.pages) && doc.pages.length
-    ? doc.pages.map(p => {
-      // Refresh an empty sheet from an earlier version, never move the rules under existing ink.
-      const emptyDefault = p?.notebookRules == null && p?.paper === 'lines' &&
-        !p.bg && !p.marks?.length && p.paperColor === '#fdfdff' && p.lineColor === '#dce5ef';
-      return {
-        paper: paperKinds.has(p?.paper) ? p.paper : 'lines',
-        notebookRules: p?.notebookRules === true || emptyDefault,
-        paperColor: emptyDefault ? defaultPaperColor : normalizeColor(p?.paperColor, defaultPaperColor),
-        lineColor: emptyDefault ? defaultLineColor : normalizeColor(p?.lineColor, defaultLineColor),
-        height: Number.isFinite(p?.height) ? Math.max(600, p.height) : 3200,
-        marks: sanitizeMarks(p?.marks),
-        bg: normalizeBg(p?.bg),
-        bookmark: Boolean(p?.bookmark),
-      };
-    })
+    ? doc.pages.map(p => ({
+      paper: paperKinds.has(p?.paper) ? p.paper : 'lines',
+      paperColor: normalizeColor(p?.paperColor, defaultPaperColor),
+      lineColor: normalizeColor(p?.lineColor, defaultLineColor),
+      height: Number.isFinite(p?.height) ? Math.max(600, p.height) : 3200,
+      marks: sanitizeMarks(p?.marks),
+      bg: normalizeBg(p?.bg),
+      bookmark: Boolean(p?.bookmark),
+    }))
     : [blankPage()];
   const pageIndex = clamp(Number.isInteger(doc.pageIndex) ? doc.pageIndex : 0, 0, pages.length - 1);
   return {
@@ -298,8 +292,7 @@ function sanitizeLibrary(raw) {
   const cameras = {};
   for (const [id, cam] of Object.entries(raw.cameras || {})) {
     if (ids.has(id) && [cam?.x, cam?.y, cam?.z].every(Number.isFinite)) {
-      cameras[id] = { x: cam.x, y: cam.y, z: clamp(cam.z, 0.22, 5), viewport: cam.viewport,
-        inset: Number.isFinite(cam.inset) ? clamp(cam.inset,0,300) : undefined };
+      cameras[id] = { x: cam.x, y: Math.min(cam.y, 44), z: clamp(cam.z, 0.22, 5), viewport: cam.viewport };
     }
   }
   return { version: 1, notebooks, notes, trash, activeNoteId, cameras };
@@ -1161,8 +1154,6 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
   let note = noteFromEntry(entry0);
   let camera = library.cameras?.[noteId] ?? { x: 0, y: 24, z: 1 };
   let placeInitialCamera = !library.cameras?.[noteId];
-  const ribbon = document.querySelector('.ribbon');
-  let pageTop = Math.round(ribbon?.getBoundingClientRect().bottom || 0);
   let tool = 'pen';
   let brush = { color: '#26364c', width: 3, dashed: false, strokeStyle: 'solid', shapeFill: null };
   let eraserSize = eraserSizes.initial;
@@ -1239,7 +1230,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
 
   // PDF sheets share one continuous canvas. Count them without rebuilding thumbnails.
   function activePdfLayer(bg) {
-    return pdfLayerAt(bg, (pageTop + Math.min(32, (height-pageTop)*.25) - camera.y) / camera.z);
+    return pdfLayerAt(bg, (Math.min(104, height * 0.35) - camera.y) / camera.z);
   }
 
   function pdfLayerAt(bg, anchor) {
@@ -1285,7 +1276,6 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       conflict,
       ...readingPosition(),
       hasBackground: Boolean(p.bg),
-      hasPdf: note.pages.some(pg => Boolean(pg.bg)),
       bgScaleY: p.bg?.scaleY || 1,
       gaps: sortedGaps(p.bg).map((g, index) => ({
         index,
@@ -1363,7 +1353,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     if (pendingSave) return;
     library = {
       ...library,
-      cameras: { ...library.cameras, [noteId]: { ...camera, viewport: width, inset: pageTop } },
+      cameras: { ...library.cameras, [noteId]: { ...camera, viewport: width } },
       activeNoteId: noteId,
     };
     writeLibraryAsync(library);
@@ -1381,7 +1371,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     const pages = note.pages;
     const snapshot = {
       ...library,
-      cameras: { ...library.cameras, [noteId]: { ...camera, viewport: width, inset: pageTop } },
+      cameras: { ...library.cameras, [noteId]: { ...camera, viewport: width } },
       activeNoteId: noteId,
       notes: library.notes.map(n => n.id === noteId ? {
         ...n,
@@ -1443,22 +1433,11 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
   }
 
   function viewForScreen(stored) {
+    if (!stored) return fittedCamera();
+    if ((!stored.viewport || Math.abs(stored.viewport - width) <= 1) &&
+        stored.x <= width * 0.5 && stored.x + paperWidth * stored.z >= width * 0.5) return stored;
     const view = fittedCamera();
-    if (!stored) return view;
-    // The saved Y coordinate includes the toolbar. Preserve the first visible point
-    // on the page across devices, and recognize the old centered 900px layout.
-    const legacy = !Number.isFinite(stored.inset);
-    const oldInset = legacy ? (page().bg ? 44 : 24) : clamp(stored.inset, 0, 300);
-    const top = Math.max(0, (oldInset - stored.y) / stored.z);
-    const oldZoom = Math.min(1, (width - (width < 600 ? 16 : 56)) / paperWidth);
-    const oldFit = legacy && !page().bg && Math.abs(stored.z - oldZoom) < .001 &&
-      Math.abs(stored.x - (width - paperWidth * oldZoom)/2) < 1;
-    if (!oldFit && (!stored.viewport || Math.abs(stored.viewport-width)<=1) &&
-        stored.x <= width/2 && stored.x + paperWidth*stored.z >= width/2) {
-      view.x = stored.x;
-      view.z = stored.z;
-    }
-    view.y = pageTop - top * view.z;
+    if (stored.y < 0) view.y = stored.y / stored.z * view.z;
     return view;
   }
 
@@ -1466,8 +1445,6 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     const box = syncCanvasBox();
     if (box.width < 1 || box.height < 1) return;
     const previousWidth = width;
-    const previousTop = pageTop;
-    pageTop = Math.round(ribbon?.getBoundingClientRect().bottom || 0);
     width = box.width;
     height = box.height;
     pixelRatio = Math.min(2, window.devicePixelRatio || 1);
@@ -1482,15 +1459,12 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     sceneCache.width = Math.round((width + cachePadX * 2) * pixelRatio);
     sceneCache.height = Math.round((height + cachePadY * 2) * pixelRatio);
     invalidateScene();
-    if (previousWidth === 1) {
-      camera = viewForScreen(placeInitialCamera ? null : camera);
-      placeInitialCamera = false;
-    } else if (placeInitialCamera || Math.abs(previousWidth - width) > 1 ||
+    if (placeInitialCamera || (previousWidth > 1 && Math.abs(previousWidth - width) > 1) ||
         (camera.viewport && Math.abs(camera.viewport - width) > 1) ||
         camera.x > width * 0.5 || camera.x + paperWidth * camera.z < width * 0.5) {
-      const top = placeInitialCamera ? 0 : Math.max(0, (previousTop-camera.y)/camera.z);
+      const top = placeInitialCamera ? 0 : Math.max(0, -camera.y / camera.z);
       camera = fittedCamera();
-      if (top) camera.y = pageTop - top * camera.z;
+      if (top) camera.y = -top * camera.z;
       placeInitialCamera = false;
     }
     extendPaper();
@@ -1531,7 +1505,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     const previousLayer = page().bg ? activePdfLayer(page().bg) : -1;
     camera = {
       x: clamp(next.x, -paperWidth * next.z + 36, Math.max(36, width - 36)),
-      y: Math.min(pageTop, next.y),
+      y: Math.min(page().bg ? 68 : 44, next.y),
       z: next.z,
     };
     if (fast && sceneCacheValid) {
@@ -1561,10 +1535,9 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
   }
 
   function fittedCamera() {
-    // Fit notebook paper edge to edge. PDFs keep their original scale and gutters.
-    const margin = page().bg ? (width < 600 ? 16 : 56) : 0;
-    const zoom = clamp((width - margin) / paperWidth, 0.22, page().bg ? 1 : 4);
-    return { x: (width - paperWidth * zoom) / 2, y: pageTop, z: zoom };
+    const margin = width < 600 ? 16 : 56;
+    const zoom = clamp((width - margin) / paperWidth, 0.22, 1);
+    return { x: (width - paperWidth * zoom) / 2, y: page().bg ? 64 : 24, z: zoom };
   }
 
   function zoomAt(factor, point, fast = false) {
@@ -1961,8 +1934,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     }
     if (pg.paper === 'blank') return;
 
-    const notebook = pg.paper === 'lines' && pg.notebookRules;
-    const step = notebook ? 27 : 28;
+    const step = 28;
     const start = Math.max(0, Math.floor(view.top / step) * step);
     const end = Math.min(pg.height, view.bottom + step);
     context.fillStyle = lineColor;
@@ -1976,8 +1948,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       }
     }
     if (pg.paper === 'lines' || pg.paper === 'grid') {
-      const first = notebook ? 38 + Math.max(0, Math.floor((view.top-38)/step))*step : start;
-      for (let y = first; y <= end; y += step) {
+      for (let y = start; y <= end; y += step) {
         context.moveTo(0, y);
         context.lineTo(paperWidth, y);
       }
@@ -1986,12 +1957,11 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     if (pg.paper === 'lines') {
       const isDefault = paperColor.toLowerCase() === defaultPaperColor && lineColor.toLowerCase() === defaultLineColor;
       context.save();
-      context.strokeStyle = isDefault ? '#f28b93' : (isDarkColor(paperColor) ? '#e07a8b66' : '#d96b7e77');
+      context.strokeStyle = isDefault ? '#edd5de' : (isDarkColor(paperColor) ? '#e07a8b66' : '#d96b7e77');
       context.lineWidth = Math.max(1.1, 1.0 / Math.max(0.25, renderScale));
       context.beginPath();
-      const margin = notebook ? paperWidth/12 : 88;
-      context.moveTo(margin, start);
-      context.lineTo(margin, end);
+      context.moveTo(88, start);
+      context.lineTo(88, end);
       context.stroke();
       context.restore();
     }
@@ -2787,7 +2757,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     const elapsed = Math.min(64, now - (gesture.scrollTime ?? now - 16));
     gesture.scrollTime = now;
     const nextX = clamp(camera.x + 0.85 * dirX * elapsed, -paperWidth * camera.z + 36, Math.max(36, width - 36));
-    const nextY = Math.min(pageTop, camera.y + 0.95 * dirY * elapsed);
+    const nextY = Math.min(44, camera.y + 0.95 * dirY * elapsed);
     if (nextX === camera.x && nextY === camera.y) return;
 
     setCamera({ ...camera, x: nextX, y: nextY }, false, true);
@@ -3134,7 +3104,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     const gap = gaps[index];
     if (!gap) return false;
     const visualY = visualYFromSource(bg, gap.at);
-    setCamera({ ...camera, y: Math.min(pageTop, height * 0.32 - visualY * camera.z) });
+    setCamera({ ...camera, y: Math.min(44, height * 0.32 - visualY * camera.z) });
     return true;
   }
 
@@ -3206,20 +3176,10 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     if (wasEditing) notify(false);
   }
 
-  canvas.addEventListener('contextmenu', event => {
-    if (brushKinds.has(tool)) event.preventDefault();
-  });
   function pointerDown(event) {
-    const temporaryErase = (event.pointerType === 'pen' &&
-      (event.button === 5 || (event.buttons & 32) !== 0)) ||
-      (event.pointerType === 'mouse' && event.button === 2 && brushKinds.has(tool));
-    if (event.button !== 0 && event.button !== 1 && !temporaryErase) return;
-    // A resting hand can arrive before the stylus. Discard only the ongoing touch gesture.
-    if (event.pointerType === 'pen' && (palmRejection || !palmAutoPrompted) &&
-        pointerGroup.size && [...pointerGroup.values()].every(p => p.type === 'touch')) {
-      cancelInteraction();
-      requestDraw();
-    }
+    const invertedPen = event.pointerType === 'pen' &&
+      (event.button === 5 || (event.buttons & 32) !== 0);
+    if (event.button !== 0 && event.button !== 1 && !invertedPen) return;
     if (pointerGroup.size && !(event.pointerType === 'touch' &&
       [...pointerGroup.values()].every(pointer => pointer.type === 'touch'))) return;
     event.preventDefault();
@@ -3253,7 +3213,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       gesture = { ...base, kind: 'pan', start: point, camera: { ...camera } };
       return;
     }
-    if (tool === 'join' && !temporaryErase) {
+    if (tool === 'join' && !invertedPen) {
       startJoin(base, model(point));
       return;
     }
@@ -3305,7 +3265,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     }
 
     // Check scale/rotate handles first whenever selection is active
-    if (selection.size && !temporaryErase && tool !== 'eraser') {
+    if (selection.size && !invertedPen && tool !== 'eraser') {
       for (const h of transformHandles) {
         if (contains(h.rect, point)) {
           const b = effectiveBoundsOf(selection);
@@ -3364,7 +3324,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       } else {
         gesture = { ...base, kind: 'marquee', start, end: start };
       }
-    } else if (tool === 'eraser' || temporaryErase) {
+    } else if (tool === 'eraser' || invertedPen) {
       selection = new Set();
       gesture = { ...base, kind: 'erase', last: start, marks: eraseAcross(page().marks, start, start) };
     } else {
@@ -4545,7 +4505,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     persist();
     const filename = `${safeFilename()}${share ? "-chia-se" : ""}.is`;
     const snapshot = note;
-    const view = { ...camera, viewport: width, inset: pageTop };
+    const view = { ...camera, viewport: width };
     const pages = serializePages(snapshot.pages);
     const pdfBlobs = {};
     for (const p of pages) {
@@ -4622,7 +4582,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     };
     const cam = parsed?.camera;
     const restoredCam = Number.isFinite(cam?.x) && Number.isFinite(cam?.y) && Number.isFinite(cam?.z)
-      ? { x: cam.x, y: cam.y, z: clamp(cam.z, 0.22, 5), viewport: cam.viewport, inset: cam.inset }
+      ? { x: cam.x, y: cam.y, z: clamp(cam.z, 0.22, 4) }
       : fittedCamera();
 
     library = {
@@ -4634,7 +4594,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
     writeLibraryAsync(library);
     noteId = id;
     note = noteFromEntry(entry);
-    camera = viewForScreen(parsed?.camera ? restoredCam : null);
+    camera = viewForScreen({ ...restoredCam, viewport: cam?.viewport });
     placeInitialCamera = !parsed?.camera;
     selection = new Set();
     undoStack = [];
@@ -4991,7 +4951,7 @@ export function createEditor(canvas, { initial, onChange = () => { }, onEditText
       let contentY = 0;
       for (let i = 0; i < layerIdx; i++) contentY += (bg.layers[i].h || 0) * scaleY;
       const visualTop = visualYFromSource(bg, contentY);
-      setCamera({ ...camera, y: pageTop - visualTop * camera.z });
+      setCamera({ ...camera, y: 68 - visualTop * camera.z });
       return true;
     },
     jumpToOriginalPdfPage(num) {
