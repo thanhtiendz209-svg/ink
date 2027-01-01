@@ -1,4 +1,4 @@
-import { constructionPoints, sameSegment } from './sheets.js?v=0.45.2';
+import { constructionPoints, sameSegment } from './sheets.js?v=0.45.3';
 import {
   idbGetLibrary,
   idbSetLibrary,
@@ -7,7 +7,7 @@ import {
   idbDeletePdf,
   arrayBufferToBase64,
   base64ToArrayBuffer,
-} from './storage.js?v=0.45.2';
+} from './storage.js?v=0.45.3';
 
 const trashLifetime = 7 * 24 * 60 * 60 * 1000;
 const trashDeadline = item => Number(item.deletedAt) + trashLifetime;

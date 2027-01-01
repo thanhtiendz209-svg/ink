@@ -1,6 +1,6 @@
-import { setupToolbar } from './toolbar.js?v=0.45.2';
-import { setupStudy } from './study.js?v=0.45.2';
-import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.2';
+import { setupToolbar } from './toolbar.js?v=0.45.3';
+import { setupStudy } from './study.js?v=0.45.3';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.3';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',

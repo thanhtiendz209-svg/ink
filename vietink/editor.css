@@ -84,10 +84,11 @@ svg { display: block; flex: none; }
   /* Existing installations may still draw window buttons over the web content. */
   --window-top:calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px));
   --top-inset:max(env(safe-area-inset-top, 0px), var(--window-top));
-  --bar-height:clamp(40px,3.15vw,48px);
-  --tool-size:clamp(34px,3.55vw,54px);
-  --pen-size:clamp(33px,3.15vw,50px);
-  --glyph:clamp(21px,1.8vw,29px);
+  /* Keep controls compact even on wide screens, with room around each icon. */
+  --bar-height:36px;
+  --tool-size:clamp(32px,5vw,36px);
+  --pen-size:min(34px,var(--tool-size));
+  --glyph:19px;
 }
 .ribbon {
   position:fixed;
@@ -120,7 +121,7 @@ svg { display: block; flex: none; }
   flex:none;
   width:var(--tool-size);
   min-width:0;
-  height:min(var(--tool-size),calc(var(--bar-height) - .4rem));
+  height:calc(var(--bar-height) - 3px);
   padding:0;
   border-radius:20%;
 }
@@ -133,7 +134,7 @@ svg { display: block; flex: none; }
   min-width:0;
   padding:0 .15em;
   font-weight:400;
-  font-size:clamp(13px,1.05vw,17px);
+  font-size:13px;
   font-variant-numeric:tabular-nums;
 }
 #dock-save-is { position:relative }
@@ -145,14 +146,14 @@ body:has(#save-status[data-state=error]) #dock-save-is::after {
 body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc2626 }
 /* One line on phones. The available width excludes the safe areas and padding. */
 @media(max-width:639px) {
+  :root { --bar-height:34px }
   .ribbon { container-type:inline-size }
   .toolbar {
-    --tool-size:min(36px,calc(100cqi / 13));
+    --tool-size:min(34px,calc(100cqi / 13));
     --pen-size:var(--tool-size);
-    --glyph:clamp(17px,4.85vw,21px);
+    --glyph:clamp(16px,4.4vw,18px);
   }
-  .toolbar .tool.icon-only, .toolbar .pen-dot { height:36px }
-  .pen-dot { --active-diameter:28px }
+  .toolbar .tool.icon-only, .toolbar .pen-dot { height:calc(var(--bar-height) - 1px) }
   #more-actions {
     display:grid;
     grid-template-columns:repeat(3,minmax(0,1fr));
@@ -229,7 +230,7 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
   touch-action:manipulation;
 }
 .pen-dot .dot-face {
-  width:max(12px,min(var(--diameter),34px));
+  width:max(11px,var(--diameter));
   aspect-ratio:1;
   display:grid;
   place-items:center;
@@ -241,11 +242,11 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
 }
 .pen-dot svg { width:71%;height:71%;opacity:0 }
 .pen-dot[data-type=marker]:not([aria-pressed=true]) .dot-face {
-  width:calc(max(12px,min(var(--diameter),34px)) + 3px);
+  width:calc(max(11px,var(--diameter)) + 3px);
 }
 .pen-dot[data-type=marker] svg { width:82%;height:82% }
 .pen-dot[aria-pressed=true] .dot-face {
-  width:min(94%,calc(var(--bar-height) - 8px),var(--active-diameter,38px));
+  width:min(94%,calc(var(--bar-height) - 8px));
 }
 .pen-dot[aria-pressed=true] svg { opacity:1 }
 .pen-dot.dotted .dot-face { outline:1.5px dashed var(--ink);outline-offset:1px }
