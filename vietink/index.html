@@ -9,13 +9,13 @@
   <meta name="apple-mobile-web-app-title" content="Ink Study">
   <meta name="description" content="Ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập trên Web, Windows và điện thoại.">
   <title>Ink Study</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=0.45.3">
-  <link rel="icon" href="./icons/favicon.ico?v=0.45.3">
-  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.45.3">
-  <link rel="stylesheet" href="./editor.css?v=0.45.3">
-  <script defer src="./install.js?v=0.45.3"></script>
-  <script type="module" src="./app.js?v=0.45.3"></script>
-  <link rel="stylesheet" href="./study.css?v=0.45.3">
+  <link rel="manifest" href="./manifest.webmanifest?v=0.45.4">
+  <link rel="icon" href="./icons/favicon.ico?v=0.45.4">
+  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.45.4">
+  <link rel="stylesheet" href="./editor.css?v=0.45.4">
+  <script defer src="./install.js?v=0.45.4"></script>
+  <script type="module" src="./app.js?v=0.45.4"></script>
+  <link rel="stylesheet" href="./study.css?v=0.45.4">
 </head>
 <body class="scrble">
   <nav class="ribbon" aria-label="Công cụ viết và vẽ">
@@ -35,6 +35,7 @@
       <div class="tool-group drawing" role="group" aria-label="Chỉnh sửa và chèn">
         <button class="tool icon-only" id="eraser" data-mode="eraser" data-icon="eraser" title="Gôm (E) · Chạm lại để chỉnh" aria-label="Gôm" aria-expanded="false" aria-controls="eraser-panel"></button>
         <button class="tool icon-only" id="select" data-mode="select" data-icon="select" title="Chọn vùng (V) · Shift + kéo" aria-label="Chọn vùng"></button>
+        <button class="tool icon-only" id="gap-pin" type="button" data-mode="bg-stretch" data-icon="gap" title="Chèn dòng · Kéo xuống trên trang PDF để tạo khoảng viết" aria-label="Chèn dòng" aria-controls="gap-bar" hidden></button>
         <button class="tool icon-only" id="shape-options" data-icon="shapes" title="Hình học phẳng & không gian" aria-label="Chọn kiểu hình" aria-expanded="false" aria-controls="shape-panel"></button>
         <button class="tool icon-only" id="text-tool" data-mode="text" data-icon="text" title="Hộp văn bản (T) · Bấm hoặc kéo trên giấy" aria-label="Hộp văn bản" hidden></button>
         <button class="tool icon-only" id="math-tool" data-study="math" title="Toán học" aria-label="Toán học" hidden><b aria-hidden="true">∑</b></button>
@@ -389,7 +390,7 @@
     </div>
     <button class="tool panel-action" id="more-image" data-icon="image">Chèn ảnh</button>
     <button class="tool panel-action" id="more-pdf" data-icon="pdf">Chèn PDF</button>
-      <button class="tool panel-action" id="gap-tool" type="button" data-mode="bg-stretch" data-icon="gap" hidden>Chèn và xóa khoảng trống PDF</button>
+    <button class="tool panel-action" id="gap-tool" type="button" data-mode="bg-stretch" data-icon="gap" aria-controls="gap-bar" hidden>Chèn dòng trên PDF</button>
     <button id="more-math" class="tool panel-action" data-study="math" data-icon="shapes">Đồ thị và hình 3D</button>
     <button class="tool panel-action" id="pan" data-mode="pan" data-icon="hand">Di chuyển giấy</button>
     <button class="tool panel-action" id="more-paste-image" data-icon="paste">Dán ảnh</button>
@@ -408,7 +409,7 @@
       <p>Chạm một chấm màu để viết, chạm lại để chỉnh. Bạn có thể chọn Dạ quang cho bất kỳ bút nào.</p>
     <div id="quick-pickers"></div>
     <h3>Công cụ hiển thị</h3>
-    <p>Công cụ vừa chọn được ưu tiên. Các mục bỏ chọn hoặc không đủ chỗ sẽ nằm trong nút <b>+</b>.</p>
+    <p>Gôm luôn hiện. Chèn dòng dùng trên trang PDF. Công cụ vừa chọn được ưu tiên. Các mục bỏ chọn hoặc không đủ chỗ sẽ nằm trong nút <b>+</b>.</p>
     <div id="pin-choices"></div>
     <footer>
       <button type="button" class="tool modal-btn" id="toolbar-default">Mặc định</button>

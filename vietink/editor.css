@@ -86,11 +86,10 @@ svg { display: block; flex: none; }
   --top-inset:max(env(safe-area-inset-top, 0px), var(--window-top));
   /* Keep controls compact even on wide screens, with room around each icon. */
   --bar-height:36px;
-  --tool-size:clamp(32px,5vw,36px);
-  --pen-size:min(34px,var(--tool-size));
   --glyph:19px;
 }
 .ribbon {
+  container-type:inline-size;
   position:fixed;
   inset:0 0 auto;
   z-index:50;
@@ -108,6 +107,9 @@ svg { display: block; flex: none; }
   -webkit-app-region:drag;
 }
 .toolbar {
+  /* Seven pens in the centre, with room for eight controls on each side. */
+  --tool-size:clamp(26px,calc((100cqi - 2px) / 23),36px);
+  --pen-size:min(34px,var(--tool-size));
   display:grid;
   grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
   align-items:center;
@@ -129,7 +131,7 @@ svg { display: block; flex: none; }
 .toolbar :is(#eraser, #select, #shape-options) svg { stroke-width:1.65 }
 .toolbar #math-tool b { font-size:calc(var(--glyph) * .76) }
 .toolbar .page-label {
-  height:min(var(--tool-size),calc(var(--bar-height) - 4px));
+  height:calc(var(--bar-height) - 4px);
   color:inherit;
   min-width:0;
   padding:0 .15em;
@@ -147,11 +149,17 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
 /* One line on phones. The available width excludes the safe areas and padding. */
 @media(max-width:639px) {
   :root { --bar-height:34px }
-  .ribbon { container-type:inline-size }
   .toolbar {
     --tool-size:min(34px,calc(100cqi / 13));
     --pen-size:var(--tool-size);
     --glyph:clamp(16px,4.4vw,18px);
+  }
+  /* Show another pinned tool when the tap targets can stay at least 24px wide. */
+  @container (min-width:362px) {
+    .toolbar { --tool-size:min(34px,calc((100cqi - 2px) / 15)) }
+  }
+  @container (min-width:410px) {
+    .toolbar { --tool-size:min(34px,calc((100cqi - 2px) / 17)) }
   }
   .toolbar .tool.icon-only, .toolbar .pen-dot { height:calc(var(--bar-height) - 1px) }
   #more-actions {
@@ -222,7 +230,7 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
   display:grid;
   place-items:center;
   width:var(--pen-size);
-  height:min(var(--pen-size),calc(var(--bar-height) - 3px));
+  height:calc(var(--bar-height) - 3px);
   background:transparent;
   padding:0;
   border:0;
@@ -287,6 +295,8 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
   background: var(--accent-soft);
 }
 
+body:has(#gap-pin:not([hidden])) #gap-dock { display:none }
+#gap-pin[aria-pressed="true"],
 #gap-tool[aria-pressed="true"],
 #gap-dock[aria-pressed="true"] {
   background: #0f766e;

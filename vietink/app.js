@@ -1,6 +1,6 @@
-import { setupToolbar } from './toolbar.js?v=0.45.3';
-import { setupStudy } from './study.js?v=0.45.3';
-import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.3';
+import { setupToolbar } from './toolbar.js?v=0.45.4';
+import { setupStudy } from './study.js?v=0.45.4';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.4';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -352,16 +352,8 @@ function renderState(next) {
   if (pdfGroup) pdfGroup.hidden = !next.hasBackground;
   $('doc-gap-reset').hidden = !next.gaps?.length;
   $('doc-pdf-clear').lastChild.textContent = next.groupSize > 1 ? 'Gỡ cả nhóm PDF ('+next.groupSize+' trang)' : 'Gỡ PDF';
-  const gapTool = $('gap-tool');
-  if (gapTool) {
-    if (gapTool.hidden === next.hasBackground) gapTool.hidden = !next.hasBackground;
-    gapTool.setAttribute('aria-pressed', mode === 'bg-stretch');
-  }
-  const gapDock = $('gap-dock');
-  if (gapDock) {
-    gapDock.hidden = !next.hasBackground;
-    gapDock.setAttribute('aria-pressed', mode === 'bg-stretch');
-  }
+  // The toolbar owns visibility of its pinned button and the matching + action.
+  $('gap-dock').hidden = !next.hasBackground;
   renderGapBar(next);
 }
 
@@ -544,10 +536,6 @@ function activate(next) {
     updateJoinStyle();
     showToast('Kéo giữa hai chấm trên cùng một khối đa diện để nối.');
   }
-  const gapDock = $('gap-dock');
-  if (gapDock) gapDock.setAttribute('aria-pressed', next === 'bg-stretch');
-  const gapTool = $('gap-tool');
-  if (gapTool) gapTool.setAttribute('aria-pressed', next === 'bg-stretch');
   renderGapBar(state);
 
   canvas.dataset.tool = next;
@@ -902,6 +890,15 @@ navigator.windowControlsOverlay?.addEventListener('geometrychange', positionPane
 
 for (const button of all('[data-mode]')) {
   button.onclick = () => {
+    if (button.dataset.mode === 'bg-stretch') {
+      closePanel();
+      if (!state?.hasBackground) {
+        showToast('Chèn dòng dùng trên trang PDF. Chọn + → Chèn PDF để bắt đầu.');
+        return;
+      }
+      activate(mode === 'bg-stretch' ? nib : 'bg-stretch');
+      return;
+    }
     if (button.id==='eraser' && mode==='eraser') {
       openFloatingPanel('eraser','eraser-panel');
       return;
@@ -1774,13 +1771,6 @@ $('bg-adjust').onclick = () => {
 if ($('doc-gap-mode')) $('doc-gap-mode').onclick = () => {
   closeDocSheet();
   activate('bg-stretch');
-};
-if ($('gap-tool')) $('gap-tool').onclick = () => {
-  closePanel();
-  activate(mode === 'bg-stretch' ? nib : 'bg-stretch');
-};
-if ($('gap-dock')) $('gap-dock').onclick = () => {
-  activate(mode === 'bg-stretch' ? nib : 'bg-stretch');
 };
 if ($('gap-done')) $('gap-done').onclick = () => activate(nib);
 if ($('gap-clear-all')) $('gap-clear-all').onclick = () => {

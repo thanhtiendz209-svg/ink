@@ -3,18 +3,20 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
   const key = 'ink-study-toolbar-v1';
   const bar = $('toolbar'), ribbon = bar.closest('.ribbon'), dialog = $('toolbar-settings');
   const tools = [
-    ['shape-options','Hình học','shapes'],
     ['select','Chọn vùng','select','more-select'],
+    ['gap-pin','Chèn dòng','gap','gap-tool'],
+    ['shape-options','Hình học','shapes'],
     ['text-tool','Hộp văn bản','text','more-text'],
+    ['paper-options','Kiểu giấy','paper'],
     ['math-tool','Toán học','shapes','more-math'],
     ['redo','Làm lại','redo','more-redo'],
-    ['paper-options','Kiểu giấy','paper'],
     ['pin-laser','Bút laser','laser','laser'],
     ['pin-pan','Di chuyển giấy','hand','pan'],
     ['pin-image','Chèn ảnh','image','more-image'],
     ['pin-pdf','Chèn PDF','pdf','more-pdf'],
   ];
-  const standard = ['shape-options','select','redo'];
+  // The eraser stays on the bar, and Redo belongs to the history group.
+  const standard = ['select','gap-pin','shape-options','text-tool','paper-options','redo'];
   let pinned = [...standard];
   try {
     const prefs = JSON.parse(localStorage.getItem(key));
@@ -22,7 +24,9 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
       const ids = [...new Set(prefs.pinned.filter(id=>tools.some(t=>t[0]===id)))];
       // Replace the old factory layout, but keep pins deliberately chosen by the user.
       const oldLayout = ['shape-options','select','text-tool','math-tool','redo','paper-options'];
-      if (ids.join()!==oldLayout.join() || !prefs.pinned.includes('toc-toggle')) pinned=ids;
+      const oldDefault = ids.join()===oldLayout.join() && prefs.pinned.includes('toc-toggle');
+      const previousDefault = prefs.layoutVersion == null && prefs.pinned.join()==='shape-options,select,redo';
+      if (!oldDefault && !previousDefault) pinned=ids;
     }
   } catch { /* Storage unavailable or invalid. */ }
 
@@ -128,7 +132,7 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
     applyPalette(palette);
     fit();
     try {
-      localStorage.setItem(key,JSON.stringify({pinned}));
+      localStorage.setItem(key,JSON.stringify({pinned,layoutVersion:2}));
     } catch {
       showToast('Đã áp dụng tạm thời. Trình duyệt không lưu được tùy chỉnh.');
     }

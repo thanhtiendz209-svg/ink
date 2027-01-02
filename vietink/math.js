@@ -1,4 +1,4 @@
-import { constructionPoints, sameSegment } from './sheets.js?v=0.45.3';
+import { constructionPoints, sameSegment } from './sheets.js?v=0.45.4';
 
 // One grammar for evaluation and display. Only recognized tokens go into MathML.
 export function expression(source, display=false) {
