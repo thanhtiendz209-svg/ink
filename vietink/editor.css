@@ -107,8 +107,8 @@ svg { display: block; flex: none; }
   -webkit-app-region:drag;
 }
 .toolbar {
-  /* Seven pens in the centre, with room for eight controls on each side. */
-  --tool-size:clamp(26px,calc((100cqi - 2px) / 23),36px);
+  /* Allow for the selected pen count and eight controls on either side. */
+  --tool-size:clamp(24px,calc((100cqi - 2px) / (var(--pen-count,7) + 16)),36px);
   --pen-size:min(34px,var(--tool-size));
   display:grid;
   grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
@@ -162,6 +162,14 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
     .toolbar { --tool-size:min(34px,calc((100cqi - 2px) / 17)) }
   }
   .toolbar .tool.icon-only, .toolbar .pen-dot { height:calc(var(--bar-height) - 1px) }
+  /* Keep the three essential controls at either end reachable on narrow screens. */
+  #quick-colors {
+    max-width:calc(100cqi - 6 * var(--tool-size));
+    overflow-x:auto;
+    overscroll-behavior-x:contain;
+    scrollbar-width:none;
+  }
+  #quick-colors::-webkit-scrollbar { display:none }
   #more-actions {
     display:grid;
     grid-template-columns:repeat(3,minmax(0,1fr));
@@ -227,6 +235,7 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
 /* The hit area stays fixed as a dot expands into the selected nib. */
 #quick-colors { display:flex;align-items:center }
 .pen-dot {
+  flex:none;
   display:grid;
   place-items:center;
   width:var(--pen-size);
@@ -235,7 +244,7 @@ body:has(#save-status[data-state=error]) #dock-save-is::after { background:#dc26
   padding:0;
   border:0;
   border-radius:50%;
-  touch-action:manipulation;
+  touch-action:pan-x;
 }
 .pen-dot .dot-face {
   width:max(11px,var(--diameter));
@@ -1399,6 +1408,19 @@ body.drag-over #stage::after {
 #toolbar-settings::backdrop { background:#15263866 }
 #toolbar-settings h3 { margin:1rem 0 .25rem;font-size:.95rem }
 #toolbar-settings p { margin:0 0 .7rem;font-size:.83rem;line-height:1.45;color:#53667e }
+.pen-count-row { display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin:.9rem 0 .45rem }
+#toolbar-settings .pen-count-row h3 { margin:0 }
+.pen-count-stepper {
+  display:flex;align-items:center;flex:none;gap:.25rem;padding:3px;
+  border:1px solid var(--line);border-radius:.75rem;background:var(--chrome);
+}
+.pen-count-stepper button {
+  width:2.1rem;height:2.1rem;padding:0;font-size:1.25rem;line-height:1;
+  display:grid;place-items:center;color:var(--accent);background:white;
+  border:1px solid var(--line);border-radius:.55rem;touch-action:manipulation;
+}
+.pen-count-stepper button:enabled:hover { background:var(--accent-soft) }
+.pen-count-stepper output { width:3.35rem;text-align:center;font-size:.87rem;font-weight:600;font-variant-numeric:tabular-nums }
 #quick-pickers,#pin-choices { display:grid;gap:.42rem }
 #quick-pickers { grid-template-columns:repeat(7,minmax(0,1fr)) }
 @media(max-width:480px) { #quick-pickers { grid-template-columns:repeat(4,minmax(0,1fr)) } }

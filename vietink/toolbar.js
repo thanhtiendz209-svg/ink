@@ -1,5 +1,5 @@
 // Custom shortcuts are local UI preferences, independent of notebook data.
-export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, closeMenus, openPanel, showToast }) {
+export function setupToolbar({ $, icon, defaults, defaultPenCount, getPalette, getPenCount, applyPalette, closeMenus, openPanel, showToast }) {
   const key = 'ink-study-toolbar-v1';
   const bar = $('toolbar'), ribbon = bar.closest('.ribbon'), dialog = $('toolbar-settings');
   const tools = [
@@ -38,7 +38,17 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
     $('quick-pickers').append(slot);
     return input;
   });
-  let draft;
+  let draft, draftCount;
+  const minus = $('pen-count-minus'), plus = $('pen-count-plus');
+  function setDraftCount(count) {
+    draftCount = Math.max(1, Math.min(slots.length, count));
+    $('pen-count').value = draftCount + ' bút';
+    minus.disabled = draftCount === 1;
+    plus.disabled = draftCount === slots.length;
+    slots.forEach((input,i)=>input.parentElement.hidden = i >= draftCount);
+  }
+  minus.onclick = () => setDraftCount(draftCount-1);
+  plus.onclick = () => setDraftCount(draftCount+1);
   const options = tools.map(([id,label,glyph,other])=>{
     const extra = id.startsWith('pin-');
     let button = $(id);
@@ -82,7 +92,7 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
     return {id,button,check,fallback};
   });
 
-  // Keep the seven pens centered. Measure the two sides independently, since
+  // Keep the visible pens centered. Measure the two sides independently, since
   // one long group must never cover the pens or push the other side offscreen.
   const pens = bar.querySelector('.writing');
   const phone = matchMedia('(max-width:639px)');
@@ -95,6 +105,7 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
       $('undo').before(save);
       $('dock-toggle').after(counter);
     }
+    bar.style.setProperty('--pen-count',getPenCount());
     const focus = ribbon.classList.contains('toolbar-collapsed');
     for (const {id,button} of options) button.hidden=focus || !pinned.includes(id);
     const half = (bar.clientWidth-pens.offsetWidth)/2;
@@ -105,31 +116,36 @@ export function setupToolbar({ $, icon, defaults, getPalette, applyPalette, clos
       if (group.offsetWidth>half) button.hidden=true;
     }
     for (const {button,fallback} of options) fallback.hidden=!!button.offsetWidth;
+    const strip = $('quick-colors');
+    if (strip.scrollWidth>strip.clientWidth) {
+      strip.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
   }
   window.addEventListener('resize',fit);
   new MutationObserver(fit).observe(ribbon,{attributes:true,attributeFilter:['class']});
   new MutationObserver(fit).observe($('page-label'),{childList:true});
   document.fonts?.ready.then(fit);
 
-  function fillForm(next,inks) {
+  function fillForm(next,inks,count) {
+    setDraftCount(count);
     draft=[...next];
     slots.forEach((input,i)=>input.value=inks[i]);
     for (const {check,id} of options) check.checked=draft.includes(id);
   }
   function openSettings() {
     closeMenus();
-    fillForm(pinned,getPalette());
+    fillForm(pinned,getPalette(),getPenCount());
     dialog.showModal();
     dialog.scrollTop=0;
   }
   for (const id of ['customize-tools','doc-customize']) $(id).onclick=openSettings;
   $('toolbar-cancel').onclick=()=>dialog.close();
-  $('toolbar-default').onclick=()=>fillForm(standard,defaults);
+  $('toolbar-default').onclick=()=>fillForm(standard,defaults,defaultPenCount);
   $('toolbar-apply').onclick=()=>{
-    const palette=slots.map(input=>input.value);
+    const palette=slots.slice(0,draftCount).map(input=>input.value);
     pinned=[...draft];
     dialog.close();
-    applyPalette(palette);
+    applyPalette(palette,draftCount);
     fit();
     try {
       localStorage.setItem(key,JSON.stringify({pinned,layoutVersion:2}));

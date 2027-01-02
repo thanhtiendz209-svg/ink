@@ -1,4 +1,4 @@
-# Ink Study · Bản web 0.45.4
+# Ink Study · Bản web 0.45.5
 
 Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng dụng web (PWA). Sổ và ghi chú được lưu trong trình duyệt trên thiết bị đang dùng. Đưa mã lên GitHub chỉ cập nhật ứng dụng. Muốn chuyển bài giữa các máy, hãy xuất tệp ghi chú hoặc bản sao lưu.
 
@@ -21,8 +21,9 @@ Ink Study chạy trong trình duyệt và có thể cài dưới dạng ứng d�
 
 ## Viết, vẽ và chèn tài liệu
 
-- Chạm một trong bảy chấm màu để viết. Nút đang chọn hiện hình ngòi bút. Chạm lại hoặc nhấp chuột phải lên chấm màu để chỉnh. Mỗi bút nhớ riêng màu mực, kiểu ngòi, độ dày và nét đứt. Bút số 5 mặc định là **Dạ quang**. Bạn có thể đổi bất kỳ bút nào sang **Dạ quang** hoặc đổi lại để viết. Mỗi bút giữ nguyên màu và nhớ độ dày riêng khi chuyển giữa viết và tô sáng.
-- Nhấn **1–7** để chọn bút theo vị trí, **H** để dùng lại bút dạ quang gần nhất và **B** để trở về bút viết vừa dùng. Phím **[** và **]** giảm hoặc tăng độ dày 0,5 px. Khi đang viết, giữ chuột phải và kéo trên giấy để gôm tạm thời.
+- Vào **+ → Tùy chỉnh thanh công cụ → Bút yêu thích**, bấm **−** hoặc **+** rồi chọn **Áp dụng**. Bạn có thể dùng từ 1 đến 12 bút, mặc định là 7. Giảm số lượng chỉ ẩn các bút cuối dãy và vẫn giữ màu, kiểu ngòi, độ dày. Nếu dãy bút dài hơn màn hình, vuốt ngang dãy bút để chọn.
+- Chạm một chấm màu để viết. Nút đang chọn hiện hình ngòi bút. Chạm lại hoặc nhấp chuột phải lên chấm màu để chỉnh. Mỗi bút nhớ riêng màu mực, kiểu ngòi, độ dày và nét đứt. Bút số 5 mặc định là **Dạ quang**. Bạn có thể đổi bất kỳ bút nào sang **Dạ quang** hoặc đổi lại để viết. Mỗi bút giữ nguyên màu và nhớ độ dày riêng khi chuyển giữa viết và tô sáng.
+- Nhấn **1–9** để chọn bút theo vị trí, **0** để chọn bút thứ 10, **H** để dùng lại bút dạ quang gần nhất và **B** để trở về bút viết vừa dùng. Phím **[** và **]** giảm hoặc tăng độ dày 0,5 px. Khi đang viết, giữ chuột phải và kéo trên giấy để gôm tạm thời.
 - Theo mặc định, bên phải dãy bút có **Gôm**, **Chọn vùng**, **Chèn dòng**, **Hình học**, **Hộp văn bản** và **Kiểu giấy**. Gôm luôn hiện. Trên trang PDF, chọn **Chèn dòng** rồi kéo xuống tại vị trí cần thêm khoảng viết. Chạm lại nút hoặc chọn **Xong** để trở về bút.
 - Mở **+ → Tùy chỉnh thanh công cụ** để đổi các màu và ghim công cụ. Bấm **Áp dụng** để ghi nhớ trên trình duyệt. Các công cụ không đủ chỗ nằm trong **+**. Để khôi phục riêng một bút, mở bảng chỉnh của bút đó rồi chọn **Đặt lại bút**.
 - Vẽ một nét gần thẳng rồi giữ yên đầu bút 1,5 giây để nắn thẳng. Có thể kéo chỉnh đầu nét trước khi nhấc bút. Nét vẫn dùng loại bút, màu và độ dày đang viết.

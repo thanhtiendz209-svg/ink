@@ -9,13 +9,13 @@
   <meta name="apple-mobile-web-app-title" content="Ink Study">
   <meta name="description" content="Ghi chú viết tay, vẽ hình học không gian, chèn PDF tách dòng và học tập trên Web, Windows và điện thoại.">
   <title>Ink Study</title>
-  <link rel="manifest" href="./manifest.webmanifest?v=0.45.4">
-  <link rel="icon" href="./icons/favicon.ico?v=0.45.4">
-  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.45.4">
-  <link rel="stylesheet" href="./editor.css?v=0.45.4">
-  <script defer src="./install.js?v=0.45.4"></script>
-  <script type="module" src="./app.js?v=0.45.4"></script>
-  <link rel="stylesheet" href="./study.css?v=0.45.4">
+  <link rel="manifest" href="./manifest.webmanifest?v=0.45.5">
+  <link rel="icon" href="./icons/favicon.ico?v=0.45.5">
+  <link rel="apple-touch-icon" href="./icons/app-icon.png?v=0.45.5">
+  <link rel="stylesheet" href="./editor.css?v=0.45.5">
+  <script defer src="./install.js?v=0.45.5"></script>
+  <script type="module" src="./app.js?v=0.45.5"></script>
+  <link rel="stylesheet" href="./study.css?v=0.45.5">
 </head>
 <body class="scrble">
   <nav class="ribbon" aria-label="Công cụ viết và vẽ">
@@ -405,9 +405,16 @@
       <h2 id="toolbar-heading">Tùy chỉnh thanh công cụ</h2>
       <button class="tool icon-only" type="button" id="toolbar-cancel" data-icon="close" aria-label="Hủy thay đổi"></button>
     </header>
-    <h3>Bút yêu thích</h3>
-      <p>Chạm một chấm màu để viết, chạm lại để chỉnh. Bạn có thể chọn Dạ quang cho bất kỳ bút nào.</p>
-    <div id="quick-pickers"></div>
+    <div class="pen-count-row">
+      <h3 id="pen-count-heading">Bút yêu thích</h3>
+      <div class="pen-count-stepper" role="group" aria-label="Số bút trên thanh công cụ">
+        <button type="button" id="pen-count-minus" aria-label="Giảm số bút" aria-controls="quick-pickers">−</button>
+        <output id="pen-count" aria-live="polite" aria-atomic="true"></output>
+        <button type="button" id="pen-count-plus" aria-label="Tăng số bút" aria-controls="quick-pickers">+</button>
+      </div>
+    </div>
+    <p>Chọn từ 1 đến 12 bút. Giảm số bút chỉ ẩn bút cuối dãy. Khi thiếu chỗ, vuốt ngang dãy bút để chọn.</p>
+    <div id="quick-pickers" role="group" aria-labelledby="pen-count-heading"></div>
     <h3>Công cụ hiển thị</h3>
     <p>Gôm luôn hiện. Chèn dòng dùng trên trang PDF. Công cụ vừa chọn được ưu tiên. Các mục bỏ chọn hoặc không đủ chỗ sẽ nằm trong nút <b>+</b>.</p>
     <div id="pin-choices"></div>

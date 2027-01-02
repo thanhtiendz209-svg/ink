@@ -1,6 +1,6 @@
-import { setupToolbar } from './toolbar.js?v=0.45.4';
-import { setupStudy } from './study.js?v=0.45.4';
-import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.4';
+import { setupToolbar } from './toolbar.js?v=0.45.5';
+import { setupStudy } from './study.js?v=0.45.5';
+import { createEditor, openLibraryState, eraserSizes, paintBrushPreview, parsePageSelection } from './editor.js?v=0.45.5';
 
 const icons = {
   new: '<path d="M12 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l4 4v4m-5-8v5h5m0 5v7m-3.5-3.5h7"/>',
@@ -136,6 +136,7 @@ const canvas = $('paper-canvas');
 const eraserCursor = $('eraser-cursor');
 
 // Each button owns its nib and ink, even when two buttons use the same color.
+const defaultPenCount = 7;
 const penDefaults = [
   { type:'pen', color:'#000000', width:3 },
   { type:'pen', color:'#0861ef', width:3 },
@@ -143,26 +144,42 @@ const penDefaults = [
   { type:'pen', color:'#369933', width:3 },
   { type:'marker', color:'#ffff00', width:6 },
   { type:'pen', color:'#00cbd2', width:3 },
-  { type:'pen', color:'#9b3cab', width:3 }
+  { type:'pen', color:'#9b3cab', width:3 },
+  { type:'pen', color:'#f47920', width:3 },
+  { type:'pen', color:'#e13983', width:3 },
+  { type:'pen', color:'#087c78', width:3 },
+  { type:'pen', color:'#795548', width:3 },
+  { type:'pen', color:'#536579', width:3 }
 ].map(p=>({...p,dashed:false}));
 const defaultMarkerSlot = penDefaults.findIndex(p=>p.type==='marker');
 const penSlots = penDefaults.map(p=>({...p}));
 const validColor = s => typeof s==='string' && /^#[0-9a-f]{6}$/i.test(s);
+let penCount = defaultPenCount;
 let slot = 2, lastPen = 2, lastMarker = defaultMarkerSlot;
 const brushNow = () => penSlots[slot];
 // B and H follow the last used pen of each kind, even after a slot changes type.
 function rememberPen() {
+  slot = Math.min(slot, penCount - 1);
   nib = brushNow().type;
   if (nib === 'marker') lastMarker = slot;
   else lastPen = slot;
-  if (penSlots[lastMarker]?.type !== 'marker') lastMarker = penSlots.findIndex(p=>p.type==='marker');
-  if (!penSlots[lastPen] || penSlots[lastPen].type === 'marker') lastPen = penSlots.findIndex(p=>p.type!=='marker');
+  if (lastMarker >= penCount || penSlots[lastMarker]?.type !== 'marker') {
+    lastMarker = penSlots.findIndex((p,i)=>i<penCount && p.type==='marker');
+  }
+  if (lastPen >= penCount || !penSlots[lastPen] || penSlots[lastPen].type === 'marker') {
+    lastPen = penSlots.findIndex((p,i)=>i<penCount && p.type!=='marker');
+  }
 }
 function restorePens(prefs) {
-  if (Array.isArray(prefs?.pens) && [5,penSlots.length].includes(prefs.pens.length)) {
+  if (Array.isArray(prefs?.pens) && [5,defaultPenCount].includes(prefs.pens.length)) {
+    if (Number.isInteger(prefs.penCount)) penCount=Math.max(1, Math.min(penSlots.length,prefs.penCount));
+    const savedPens = prefs.pens.slice();
+    if (savedPens.length===defaultPenCount && Array.isArray(prefs.extraPens)) {
+      savedPens.push(...prefs.extraPens.slice(0,penSlots.length-defaultPenCount));
+    }
     // Preserve edited pens in their original slots when upgrading from the five-pen layout.
     const oldDefaults = [['#1e3a8a',3],['#e43840',2.5],['#16191f',2],['#088463',4]];
-    prefs.pens.forEach((p,i)=>{
+    savedPens.forEach((p,i)=>{
       if (!p || !validColor(p.color) || !Number.isFinite(p.width)) return;
       if (prefs.pens.length===5 && p.type==='pen' && !p.dashed &&
           oldDefaults[i]?.[0]===p.color && oldDefaults[i][1]===p.width) return;
@@ -170,7 +187,7 @@ function restorePens(prefs) {
       penSlots[i]={type,color:p.color.toLowerCase(),width:Math.min(20,Math.max(1,p.width)),dashed:!!p.dashed};
       if (Number.isFinite(p.otherWidth)) penSlots[i].otherWidth=Math.min(20,Math.max(1,p.otherWidth));
     });
-    const validSlot = i => Number.isInteger(i) && i>=0 && i<prefs.pens.length;
+    const validSlot = i => Number.isInteger(i) && i>=0 && i<savedPens.length && i<penCount;
     if (validSlot(prefs.lastPen)) lastPen=prefs.lastPen;
     if (validSlot(prefs.lastMarker)) lastMarker=prefs.lastMarker;
     slot=validSlot(prefs.slot) ? prefs.slot : lastPen;
@@ -225,7 +242,11 @@ try {
 
 function savePreferences() {
   try {
-    localStorage.setItem(preferenceKey, JSON.stringify({ nib, pens:penSlots, slot, lastPen, lastMarker, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2 }));
+    // Keep the original seven-slot format readable by earlier releases.
+    localStorage.setItem(preferenceKey, JSON.stringify({
+      nib, penCount, pens:penSlots.slice(0,defaultPenCount), extraPens:penSlots.slice(defaultPenCount),
+      slot, lastPen, lastMarker, eraserSize, recentColors, palmRejection, palmManual, markerPaletteVersion: 2
+    }));
   } catch {
     // Ignore storage errors
   }
@@ -574,6 +595,7 @@ const penButtons = penSlots.map((_,i)=>{
   b.id=i===0?'pen':i===defaultMarkerSlot?'marker-tool':'pen-'+(i+1);
   b.type='button';
   b.className='pen-dot';
+  b.hidden=i>=penCount;
   b.setAttribute('aria-controls','brush-panel');
   b.setAttribute('aria-expanded','false');
   b.innerHTML='<span class="dot-face"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round"></svg></span>';
@@ -591,16 +613,24 @@ const penButtons = penSlots.map((_,i)=>{
 });
 
 function choosePen(i) {
+  if (i<0 || i>=penCount) return;
   closePanel();
   // Move keyboard focus with a shortcut when leaving a previously focused pen.
   if (penButtons.includes(document.activeElement)) penButtons[i].focus({preventScroll:true});
   slot=i;
   rememberPen();
   activate(nib);
+  penButtons[i].scrollIntoView({block:'nearest',inline:'nearest'});
   savePreferences();
 }
 function drawPenButtons() {
   penButtons.forEach((b,i)=>{
+    b.hidden = i>=penCount;
+    if (b.hidden) {
+      b.setAttribute('aria-pressed','false');
+      b.removeAttribute('aria-keyshortcuts');
+      return;
+    }
     const p=penSlots[i], current=i===slot && mode===nib;
     const rgb=parseInt(p.color.slice(1),16);
     const bright=(rgb>>16)*.299+((rgb>>8)&255)*.587+(rgb&255)*.114;
@@ -612,7 +642,10 @@ function drawPenButtons() {
     b.classList.toggle('last-ink',i===lastPen);
     b.classList.toggle('last-marker',i===lastMarker);
     const shortcut=i===lastMarker?'H':i===lastPen?'B':'';
-    b.setAttribute('aria-keyshortcuts', [i+1,shortcut].join(' ').trim());
+    const digit=i<10 ? String((i+1)%10) : '';
+    const keys=[digit,shortcut].filter(Boolean).join(' ');
+    if (keys) b.setAttribute('aria-keyshortcuts',keys);
+    else b.removeAttribute('aria-keyshortcuts');
     b.setAttribute('aria-pressed',String(current));
     if(b.dataset.type!==p.type){
       b.dataset.type=p.type;
@@ -622,7 +655,7 @@ function drawPenButtons() {
     const color=inkLabels.get(p.color) || p.color;
     const label=name+' · '+color+' · '+p.width+' px'+(p.dashed?' · Nét đứt':'');
     b.setAttribute('aria-label',label);
-    b.title=label+(current?' · Chạm lại để chỉnh':' · Phím '+(shortcut || i+1));
+    b.title=label+(current?' · Chạm lại để chỉnh':keys?' · Phím '+(shortcut || digit):'');
   });
 }
 
@@ -1312,7 +1345,7 @@ document.addEventListener('keydown', (event) => {
     if (target >= 0) choosePen(target);
     else showToast(key === 'h' ? 'Chạm lại một bút và chọn Dạ quang.' : 'Chạm lại một bút và chọn Bút bi, Bút mực hoặc Bút chì.');
   }
-  if (/^[1-7]$/.test(key)) choosePen(Number(key)-1);
+  if (/^[0-9]$/.test(key)) choosePen(key==='0' ? 9 : Number(key)-1);
   if (mode===nib && (key === '[' || key === ']')) {
     event.preventDefault();
     setPenWidth(brushNow().width + (key === ']' ? .5 : -.5));
@@ -2102,11 +2135,15 @@ window.addEventListener('ink-open-external-is', async (e) => {
   }
 });
 setupToolbar({
-  $, icon, showToast, defaults:penDefaults.map(p=>p.color),
+  $, icon, showToast, defaults:penDefaults.map(p=>p.color), defaultPenCount,
   getPalette: () => penSlots.map(p=>p.color),
-  applyPalette(palette) {
+  getPenCount: () => penCount,
+  applyPalette(palette, count) {
+    const wasWriting = mode===nib;
+    penCount = count;
     palette.forEach((color,i)=>penSlots[i].color=color);
-    activate(mode);
+    rememberPen();
+    activate(wasWriting ? nib : mode);
     savePreferences();
   },
   closeMenus() { commitTextOverlay(); closePanel(); closeDocSheet(); closeLibrary(); },
